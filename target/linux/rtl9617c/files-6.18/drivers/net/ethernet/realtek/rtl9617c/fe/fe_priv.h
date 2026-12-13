@@ -207,6 +207,7 @@ struct rtl_fe_flow {
 	bool rx_acct_owned;
 	bool hw_counted;
 	bool counted;
+	bool age_swept;
 	bool hashed;
 	bool published;
 	bool installed;
@@ -262,6 +263,9 @@ struct rtl_fe_rule {
 	u8 ethernet_bytes;
 	u8 source[ETH_ALEN];
 	u8 destination[ETH_ALEN];
+	u8 hostpol_source[ETH_ALEN];
+	bool hostpol_resolved;
+	bool hostpol_found;
 	struct rtl_fe_acct_chain in_acct;
 	struct rtl_fe_acct_chain out_acct;
 };
@@ -278,6 +282,10 @@ struct rtl_fe {
 	struct mutex lock;
 	struct delayed_work cleanup_work;
 	struct delayed_work acct_work;
+	struct delayed_work age_work;
+	struct rtl_fe_flow **slot_flows;
+	u32 *age_row_mask;
+	unsigned int retired_ports;
 	struct list_head ports;
 	struct list_head flows;
 	struct list_head wifi_peers;
@@ -385,7 +393,9 @@ static inline bool rtl_fe_use_deep_queue(const struct rtl_fe *fe,
 	if (out->destination >= FE_DEEPQ_DEST)
 		return true;
 	return fe->lan_deepq &&
-	       (in->source == FE_SOURCE_PON || rtl_fe_is_lan_dest(in->source)) &&
+	       (in->source == FE_SOURCE_PON ||
+		in->source == FE_SOURCE_WIFI ||
+		rtl_fe_is_lan_dest(in->source)) &&
 	       rtl_fe_is_lan_dest(out->destination);
 }
 
