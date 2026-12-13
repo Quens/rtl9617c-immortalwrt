@@ -1,0 +1,295 @@
+name: Build RTL9617C firmware
+
+# 云编译入口：
+#   - 手动触发（workflow_dispatch）：可选单个机型 / all，可追加 CONFIG_*，可选发布 Release
+#   - 推送 master：只跑 youhua_pt1500_h01_2p5g 冒烟构建（省资源）
+#   - 发布 Release：全量 10 个机型构建，并把固件追加到该 Release
+#   - PR：只跑单机型冒烟构建
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: '机型 profile（all = 全部 10 款）'
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - youhua_pt1500_h10_2p5g
+          - youhua_pt1500_h01_2p5g
+          - youhua_pt1570_h10_cu_2p5g
+          - youhua_pt1570_h10_ct_2p5g
+          - youhua_pt1570_r10_4ge
+          - tianyi_tyfza1_2p5g
+          - tianyi_tyfza1_2p5g_asic
+          - tianyi_tyfza1_4ge
+          - tianyi_tyfza1_4ge_asic
+          - tianyi_tyfca1_2p5g
+      extra_config:
+        description: '额外 CONFIG_* 行（可选，逐行追加到 .config，例如 CONFIG_PACKAGE_luci-ssl=y）'
+        required: false
+        default: ''
+        type: string
+      publish_release:
+        description: '构建成功后发布/更新 GitHub Release'
+        required: false
+        default: false
+        type: boolean
+  push:
+    branches: [master]
+    paths-ignore:
+      - '**.md'
+      - 'LICENSES/**'
+  release:
+    types: [published]
+  pull_request:
+    branches: [master]
+    paths-ignore:
+      - '**.md'
+      - 'LICENSES/**'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: rtl9617c-firmware-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  select:
+    name: Select profiles
+    runs-on: ubuntu-latest
+    outputs:
+      profiles: ${{ steps.resolve.outputs.profiles }}
+      publish: ${{ steps.resolve.outputs.publish }}
+      release_tag: ${{ steps.resolve.outputs.release_tag }}
+    steps:
+      - name: Resolve matrix
+        id: resolve
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          WF_PROFILE: ${{ inputs.profile }}
+          WF_PUBLISH: ${{ inputs.publish_release }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          ALL=(
+            youhua_pt1500_h10_2p5g
+            youhua_pt1500_h01_2p5g
+            youhua_pt1570_h10_cu_2p5g
+            youhua_pt1570_h10_ct_2p5g
+            youhua_pt1570_r10_4ge
+            tianyi_tyfza1_2p5g
+            tianyi_tyfza1_2p5g_asic
+            tianyi_tyfza1_4ge
+            tianyi_tyfza1_4ge_asic
+            tianyi_tyfca1_2p5g
+          )
+          case "$EVENT_NAME" in
+            workflow_dispatch) SEL="${WF_PROFILE:-all}" ;;
+            push|pull_request) SEL="youhua_pt1500_h01_2p5g" ;;
+            release) SEL="all" ;;
+            *) SEL="all" ;;
+          esac
+
+          SELECTED=()
+          if [ "$SEL" = "all" ]; then
+            SELECTED=("${ALL[@]}")
+          else
+            IFS=',' read -r -a REQ <<< "$SEL"
+            for p in "${REQ[@]}"; do
+              p="$(echo "$p" | xargs)"
+              [ -n "$p" ] || continue
+              for a in "${ALL[@]}"; do
+                if [ "$p" = "$a" ]; then SELECTED+=("$p"); break; fi
+              done
+            done
+          fi
+          [ "${#SELECTED[@]}" -gt 0 ] || { echo "::error::no valid profile selected" >&2; exit 1; }
+
+          PROFILES_JSON=$(printf '%s\n' "${SELECTED[@]}" | python3 -c 'import sys,json; print(json.dumps([x.strip() for x in sys.stdin if x.strip()]))')
+          echo "profiles=$PROFILES_JSON" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT_NAME" = "release" ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=${WF_PUBLISH:-false}" >> "$GITHUB_OUTPUT"
+            echo "release_tag=firmware-$RUN_NUMBER" >> "$GITHUB_OUTPUT"
+          fi
+          echo "selected profiles: $PROFILES_JSON"
+
+  build:
+    name: ${{ matrix.profile }}
+    needs: select
+    if: ${{ needs.select.outputs.profiles != '[]' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: ${{ fromJSON(needs.select.outputs.profiles) }}
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      FORCE_UNSAFE_CONFIGURE: 1
+      PROFILE: ${{ matrix.profile }}
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /usr/local/share/boost /usr/share/swift
+          sudo apt-get clean
+          df -h /
+
+      - name: Install build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          APT_OPTS="-o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
+          PKGS="asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang clang-18 cmake cpio curl device-tree-compiler flex gawk \
+            gettext git g++-multilib gcc-multilib gperf help2man intltool \
+            libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev \
+            libncurses-dev libpython3-dev libreadline-dev libssl-dev libtool libyaml-dev \
+            lld lld-18 llvm llvm-18 ninja-build p7zip-full patch pkgconf \
+            python3 python3-docutils python3-pip python3-ply python3-pyelftools \
+            qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo \
+            uglifyjs unzip wget xmlto xxd zlib1g-dev zstd"
+          sudo apt-get update -yqq $APT_OPTS
+          # shellcheck disable=SC2086
+          sudo apt-get install -y --no-install-recommends $APT_OPTS $PKGS
+          clang-18 --version
+          ld.lld-18 --version
+
+      - name: Install Rust target for PON OMCI
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            # shellcheck disable=SC1091
+            source "$HOME/.cargo/env"
+          fi
+          rustup toolchain install stable --profile minimal
+          rustup target add aarch64-unknown-linux-musl
+          rustup target list --installed
+          cargo --version
+
+      - name: Restore download / ccache cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            .ccache
+            dl
+          key: rtl9617c-dl-ccache-${{ github.sha }}-${{ matrix.profile }}
+          restore-keys: |
+            rtl9617c-dl-ccache-${{ github.sha }}-
+            rtl9617c-dl-ccache-
+
+      - name: Update and install feeds
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Configure firmware
+        shell: bash
+        env:
+          EXTRA_CONFIG: ${{ inputs.extra_config }}
+        run: |
+          set -euo pipefail
+          {
+            echo 'CONFIG_TARGET_rtl9617c=y'
+            echo 'CONFIG_TARGET_rtl9617c_generic=y'
+            echo "CONFIG_TARGET_rtl9617c_generic_DEVICE_${PROFILE}=y"
+            echo 'CONFIG_TARGET_ROOTFS_INITRAMFS=y'
+            echo 'CONFIG_TARGET_INITRAMFS_COMPRESSION_GZIP=y'
+            echo 'CONFIG_CCACHE=y'
+            echo 'CONFIG_PACKAGE_luci=y'
+            echo 'CONFIG_PACKAGE_luci-i18n-base-zh-cn=y'
+            printf '%s\n' "$EXTRA_CONFIG"
+          } > .config
+          make defconfig
+          grep -q "^CONFIG_TARGET_rtl9617c_generic_DEVICE_${PROFILE}=y$" .config \
+            || { echo "::error::profile $PROFILE was dropped by defconfig" >&2; exit 1; }
+          cp .config "config-${PROFILE}.txt"
+          echo "target: rtl9617c/generic profile=$PROFILE"
+
+      - name: Build firmware
+        shell: bash
+        run: |
+          set -o pipefail
+          JOBS=$(nproc)
+          [ "$JOBS" -gt 8 ] && JOBS=8
+          echo "building $PROFILE with -j$JOBS"
+          if make -j"$JOBS" 2>&1 | tee "build-${PROFILE}.log"; then
+            echo "build succeeded"
+          else
+            echo "::group::build failed - last 150 lines"
+            tail -n 150 "build-${PROFILE}.log"
+            echo "::endgroup::"
+            exit 1
+          fi
+
+      - name: Collect images
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN=bin/targets/rtl9617c/generic
+          mkdir -p artifacts
+          while IFS= read -r f; do
+            cp "$f" "artifacts/${PROFILE}-$(basename "$f")"
+          done < <(find "$BIN" -maxdepth 1 -type f \
+            \( -name '*sysupgrade.itb' -o -name '*initramfs-recovery.itb' -o -name '*-recovery.itb' \
+            \) -print | sort -u)
+          ls artifacts/*"sysupgrade.itb" >/dev/null 2>&1 \
+            || { echo "::error::no sysupgrade.itb produced for $PROFILE" >&2; exit 1; }
+          (cd artifacts && sha256sum *.itb > SHA256SUMS.txt)
+          echo "=== artifacts ==="
+          ls -lh artifacts
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.profile }}
+          path: artifacts/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload build info artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-info-${{ matrix.profile }}
+          path: |
+            config-${{ matrix.profile }}.txt
+            build-${{ matrix.profile }}.log
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish release
+    needs: [select, build]
+    if: ${{ needs.select.outputs.publish == 'true' && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download firmware artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: firmware-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish / update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.select.outputs.release_tag }}
+          files: release-assets/*
+          append_body: true
+          generate_release_notes: false
