@@ -6,20 +6,16 @@
 
 board_config_update
 
-board=$(board_name)
-
-case "$board" in
-youhua,pt1570-r10-4ge|\
-youhua,pt1570-h10-cu-2p5g|\
-youhua,pt1570-h10-ct-2p5g|\
-tianyi,tyfza1-2p5g|\
-tianyi,tyfza1-4ge|\
-tianyi,tyfza1-2p5g-asic|\
-tianyi,tyfza1-4ge-asic|\
-tianyi,tyfca1-2p5g)
-	ucidef_set_country "CN"
-	;;
-esac
+# The image ships with working APs on every board that has radios.  The
+# values here go into board.json and are consumed by wifi-scripts when it
+# generates /etc/config/wireless on first boot, so no UCI path has to be
+# hard-coded - the two Tianyi/YOUHUA board families put 5 GHz on different
+# PCIe ports, and PT1500 has no radio at all.
+#
+# Keep the key in sync with the release notes: it is public in this repo.
+ucidef_set_country "CN"
+ucidef_set_wireless "2g" "ImmortalWrt" "psk2+ccmp" "12345678"
+ucidef_set_wireless "5g" "ImmortalWrt-5G" "psk2+ccmp" "12345678"
 
 board_config_flush
 
