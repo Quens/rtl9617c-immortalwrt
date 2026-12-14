@@ -2,7 +2,7 @@ name: Build RTL9617C firmware
 
 # 云编译入口：
 #   - 手动触发（workflow_dispatch）：可选单个机型 / all，可追加 CONFIG_*，可选发布 Release
-#   - 推送 master：只跑 youhua_pt1500_h01_2p5g 冒烟构建（省资源）
+#   - 推送 master：只跑 youhua_pt1570_h10_ct_2p5g 冒烟构建（省资源）
 #   - 发布 Release：全量 10 个机型构建，并把固件追加到该 Release
 #   - PR：只跑单机型冒烟构建
 
@@ -90,7 +90,7 @@ jobs:
           )
           case "$EVENT_NAME" in
             workflow_dispatch) SEL="${WF_PROFILE:-all}" ;;
-            push|pull_request) SEL="youhua_pt1500_h01_2p5g" ;;
+            push|pull_request) SEL="youhua_pt1570_h10_ct_2p5g" ;;
             release) SEL="all" ;;
             *) SEL="all" ;;
           esac
@@ -199,6 +199,17 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
+      # Argon is not in the LuCI feed. Clone it into package/ like the
+      # QSDK-NSS reference build does, so it is available to defconfig.
+      - name: Add Argon theme
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/jerrykuku/luci-theme-argon.git package/luci-theme-argon
+          ARGON_COMMIT=$(git -C package/luci-theme-argon rev-parse --short HEAD)
+          git -C package/luci-theme-argon --no-pager log -1 --format='argon %h  %ci  %s'
+          echo "ARGON_COMMIT=$ARGON_COMMIT" >> "$GITHUB_ENV"
+
       - name: Configure firmware
         shell: bash
         env:
@@ -213,14 +224,23 @@ jobs:
             echo 'CONFIG_TARGET_INITRAMFS_COMPRESSION_GZIP=y'
             echo 'CONFIG_CCACHE=y'
             echo 'CONFIG_PACKAGE_luci=y'
+            echo 'CONFIG_LUCI_LANG_zh_Hans=y'
             echo 'CONFIG_PACKAGE_luci-i18n-base-zh-cn=y'
+            echo 'CONFIG_PACKAGE_luci-theme-argon=y'
+            echo 'CONFIG_PACKAGE_zoneinfo-asia=y'
             printf '%s\n' "$EXTRA_CONFIG"
           } > .config
           make defconfig
           grep -q "^CONFIG_TARGET_rtl9617c_generic_DEVICE_${PROFILE}=y$" .config \
             || { echo "::error::profile $PROFILE was dropped by defconfig" >&2; exit 1; }
+          for sym in CONFIG_LUCI_LANG_zh_Hans CONFIG_PACKAGE_luci-i18n-base-zh-cn \
+                     CONFIG_PACKAGE_luci-theme-argon CONFIG_PACKAGE_zoneinfo-asia; do
+            grep -q "^${sym}=y$" .config \
+              || { echo "::error::$sym was dropped by defconfig" >&2; exit 1; }
+          done
           cp .config "config-${PROFILE}.txt"
           echo "target: rtl9617c/generic profile=$PROFILE"
+          grep -E '^CONFIG_(LUCI_LANG|PACKAGE_luci-theme-argon|PACKAGE_zoneinfo-asia|PACKAGE_luci-i18n-base-zh-cn)' .config
 
       - name: Build firmware
         shell: bash
