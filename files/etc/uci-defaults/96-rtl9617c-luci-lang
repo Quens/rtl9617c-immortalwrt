@@ -1,0 +1,17 @@
+#!/bin/sh
+# Default the web interface to Simplified Chinese, following the
+# openwrt-ipq50xx-QSDK-NSS reference build. LuCI's stock value is "auto",
+# which follows the browser's Accept-Language instead.
+#
+# Only set while the value is still LuCI's default, so a language chosen in
+# System > Language survives a sysupgrade that kept configuration - this
+# script runs again from the new image.
+#
+# To follow the browser instead:  uci set luci.main.lang=auto
+
+[ "$(uci -q get luci.main.lang)" = "auto" ] || exit 0
+
+uci set luci.main.lang='zh_cn'
+uci commit luci
+
+exit 0
