@@ -228,19 +228,35 @@ jobs:
             echo 'CONFIG_PACKAGE_luci-i18n-base-zh-cn=y'
             echo 'CONFIG_PACKAGE_luci-theme-argon=y'
             echo 'CONFIG_PACKAGE_zoneinfo-asia=y'
+            # ONU/PON, PE offload dashboard, QoS v2 (from the rtl9617c feed).
+            echo 'CONFIG_PACKAGE_luci-app-rtl9617c-pon=y'
+            echo 'CONFIG_PACKAGE_luci-app-rtl9617c-pe=y'
+            echo 'CONFIG_PACKAGE_luci-app-rtl9617c-qos-v2=y'
+            echo 'CONFIG_PACKAGE_luci-app-rtl9617c-qos-v2_WITH_DPI=y'
+            echo 'CONFIG_PACKAGE_luci-i18n-rtl9617c-pon-zh-cn=y'
+            echo 'CONFIG_PACKAGE_luci-i18n-rtl9617c-pe-zh-cn=y'
+            echo 'CONFIG_PACKAGE_luci-i18n-rtl9617c-qos-v2-zh-cn=y'
             printf '%s\n' "$EXTRA_CONFIG"
           } > .config
           make defconfig
           grep -q "^CONFIG_TARGET_rtl9617c_generic_DEVICE_${PROFILE}=y$" .config \
             || { echo "::error::profile $PROFILE was dropped by defconfig" >&2; exit 1; }
           for sym in CONFIG_LUCI_LANG_zh_Hans CONFIG_PACKAGE_luci-i18n-base-zh-cn \
-                     CONFIG_PACKAGE_luci-theme-argon CONFIG_PACKAGE_zoneinfo-asia; do
+                     CONFIG_PACKAGE_luci-theme-argon CONFIG_PACKAGE_zoneinfo-asia \
+                     CONFIG_PACKAGE_luci-app-rtl9617c-pon CONFIG_PACKAGE_luci-app-rtl9617c-pe \
+                     CONFIG_PACKAGE_luci-app-rtl9617c-qos-v2 \
+                     CONFIG_PACKAGE_luci-i18n-rtl9617c-pon-zh-cn \
+                     CONFIG_PACKAGE_luci-i18n-rtl9617c-pe-zh-cn \
+                     CONFIG_PACKAGE_luci-i18n-rtl9617c-qos-v2-zh-cn; do
             grep -q "^${sym}=y$" .config \
               || { echo "::error::$sym was dropped by defconfig" >&2; exit 1; }
           done
+          # DPI engine: WITH_DPI pulls in kmod-rtl9617c-dpi via DEPENDS.
+          grep -qE '^CONFIG_PACKAGE_(luci-app-rtl9617c-qos-v2_WITH_DPI|kmod-rtl9617c-dpi)=y$' .config \
+            || { echo "::error::QoS v2 DPI engine was not enabled" >&2; exit 1; }
           cp .config "config-${PROFILE}.txt"
           echo "target: rtl9617c/generic profile=$PROFILE"
-          grep -E '^CONFIG_(LUCI_LANG|PACKAGE_luci-theme-argon|PACKAGE_zoneinfo-asia|PACKAGE_luci-i18n-base-zh-cn)' .config
+          grep -E '^CONFIG_(LUCI_LANG|PACKAGE_(luci-theme-argon|zoneinfo-asia|luci-app-rtl9617c|luci-i18n-(base|rtl9617c)|kmod-rtl9617c-dpi))' .config
 
       - name: Build firmware
         shell: bash
