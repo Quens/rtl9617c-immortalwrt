@@ -1,0 +1,28 @@
+#!/bin/sh
+# Default the clock to China Standard Time, following the
+# openwrt-ipq50xx-QSDK-NSS reference build.
+#
+# config_generate writes timezone='GMT0' and zonename='UTC' into
+# /etc/config/system on first boot. LuCI's timezone dropdown shows zonename,
+# so set both keys: timezone='CST-8' is the POSIX string that actually takes
+# effect, zonename='Asia/Shanghai' is the name users recognise. The image
+# includes zoneinfo-asia, so /tmp/localtime is symlinked to the real zone.
+#
+# Only set while both keys are still what config_generate produced, so a zone
+# chosen in System > System survives a sysupgrade that kept configuration.
+
+case "$(uci -q get system.@system[0].timezone)" in
+	""|GMT0|UTC) ;;
+	*) exit 0 ;;
+esac
+
+case "$(uci -q get system.@system[0].zonename)" in
+	""|UTC) ;;
+	*) exit 0 ;;
+esac
+
+uci set system.@system[0].timezone='CST-8'
+uci set system.@system[0].zonename='Asia/Shanghai'
+uci commit system
+
+exit 0
