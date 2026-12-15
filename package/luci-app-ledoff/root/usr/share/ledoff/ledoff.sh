@@ -64,6 +64,15 @@ active_trigger() {
 	sed -n 's/^.*\[\(.*\)\].*$/\1/p' "$1/trigger" 2>/dev/null
 }
 
+# All LEDs on the current firmware use standard sysfs polarity:
+#   brightness 1 = ON, brightness 0 = OFF.
+# Older firmware inverted the RTL8221B PHY LED (sysfs name contains "mdio",
+# e.g. "4f4329118.mdio:06:blue:lan"), but the kernel LED polarity fix is
+# present in current builds, so no per-LED inversion is needed any more.
+off_brightness() {
+	echo 0
+}
+
 # Save the LED state before the first time we turn it off.
 # Fields separated by '|' (LED names may contain ':' but never '|').
 save_led_state() {
@@ -86,7 +95,7 @@ save_led_state() {
 
 off_led() {
 	local led="$1" d="$LEDS_DIR/$1"
-	local cur_trig
+	local cur_trig offval
 
 	[ -d "$d" ] || return 0
 	[ -e "$d/brightness" ] || return 0
@@ -95,15 +104,21 @@ off_led() {
 		save_led_state "$led"
 	fi
 
+	offval="$(off_brightness "$led")"
+
 	cur_trig="$(cat "$d/trigger" 2>/dev/null)"
 	case "$cur_trig" in
 	*"[none]"*)
-		[ "$(cat "$d/brightness" 2>/dev/null)" = "0" ] || \
-			echo 0 > "$d/brightness" 2>/dev/null
+		# Always issue the write, even if sysfs brightness already reads the
+		# off value. The RTL8221B PHY LED engine can drive the physical LAN1
+		# lamp on link-up while leaving brightness stale at 0; only an actual
+		# brightness write switches the LED core out of that hardware mode.
+		# LED brightness is a hardware register, not flash, so this is safe.
+		echo "$offval" > "$d/brightness" 2>/dev/null
 		;;
 	*)
 		echo none > "$d/trigger" 2>/dev/null
-		echo 0 > "$d/brightness" 2>/dev/null
+		echo "$offval" > "$d/brightness" 2>/dev/null
 		;;
 	esac
 }
@@ -164,6 +179,22 @@ restore_led() {
 	fi
 }
 
+# On current firmware the RTL8221B mdio LAN jack LED defaults to
+# brightness 0 (= OFF with standard polarity) and has no trigger, while the
+# other panel LEDs come up lit.  Stock look expects LAN1 lit too, so force it
+# on whenever the plugin is in the normal (LEDs-on) state.  Only touch LEDs
+# that are not owned by a trigger, so a real netdev binding is not fought.
+ensure_mdio_leds_on() {
+	local d t
+	for d in "$LEDS_DIR"/*mdio:* "$LEDS_DIR"/*MDIO:*; do
+		[ -e "$d/brightness" ] || continue
+		t="$(active_trigger "$d")"
+		[ -z "$t" ] || [ "$t" = "none" ] || continue
+		[ "$(cat "$d/brightness" 2>/dev/null)" = "1" ] || \
+			echo 1 > "$d/brightness" 2>/dev/null
+	done
+}
+
 restore_all() {
 	local led trig bright delay_on delay_off device_name link rx tx
 	local had_state=0 had_pon=0
@@ -193,6 +224,8 @@ restore_all() {
 	if [ "$had_pon" = "1" ] && [ -x /etc/init.d/pon-leds ]; then
 		/etc/init.d/pon-leds start >/dev/null 2>&1
 	fi
+
+	ensure_mdio_leds_on
 }
 
 daemon() {
