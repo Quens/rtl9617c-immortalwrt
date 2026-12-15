@@ -38,9 +38,14 @@ sysupgrade -n /tmp/youhua_pt1570_h10_ct_2p5g-immortalwrt-rtl9617c-generic-youhua
 
 项目	作者	贡献
 rtl9617c-factory	lyq1996	Factory 镜像生成工具
+
 rtl9617c-uboot	lyq1996	U-Boot With Web Failsafe
+
 rtl9617c-immortalwrt	crysister	ImmortalWrt 主线移植
+
 rtl9617c-packages	crysister	PON / PE / QoS / WFO 软件包与 LuCI
+
 ImmortalWrt	immortalwrt	上游固件
+
 Actions-OpenWrt	VIKINGYFY	GitHub Actions CI 框架参考
 
