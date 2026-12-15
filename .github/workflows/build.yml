@@ -73,7 +73,6 @@ jobs:
           WF_PROFILE: ${{ inputs.profile }}
           WF_PUBLISH: ${{ inputs.publish_release }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
-          RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
           ALL=(
@@ -117,7 +116,7 @@ jobs:
             echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           else
             echo "publish=${WF_PUBLISH:-false}" >> "$GITHUB_OUTPUT"
-            echo "release_tag=firmware-$RUN_NUMBER" >> "$GITHUB_OUTPUT"
+            echo "release_tag=firmware-$(TZ=Asia/Shanghai date +%Y%m%d-%H%M%S)" >> "$GITHUB_OUTPUT"
           fi
           echo "selected profiles: $PROFILES_JSON"
 
