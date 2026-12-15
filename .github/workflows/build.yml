@@ -238,6 +238,16 @@ jobs:
           make defconfig
           grep -q "^CONFIG_TARGET_rtl9617c_generic_DEVICE_${PROFILE}=y$" .config \
             || { echo "::error::profile $PROFILE was dropped by defconfig" >&2; exit 1; }
+
+          echo "=== store/taskd config symbols ==="
+          grep -iE 'CONFIG_PACKAGE_(luci-app-store|luci-lib-taskd|luci-lib-xterm|taskd|script-utils)' .config || true
+          echo "=== store feed package links ==="
+          ls -l package/feeds/store 2>/dev/null || true
+          echo "=== store feed Makefile deps ==="
+          grep -n 'LUCI_DEPENDS\|LUCI_EXTRA_DEPENDS\|DEPENDS:=' \
+            package/feeds/store/luci/luci-app-store/Makefile \
+            package/feeds/store/luci/luci-lib-taskd/Makefile \
+            package/feeds/store/luci/taskd/Makefile 2>/dev/null || true
           for sym in CONFIG_LUCI_LANG_zh_Hans CONFIG_PACKAGE_luci-i18n-base-zh-cn \
                      CONFIG_PACKAGE_luci-theme-argon \
                      CONFIG_PACKAGE_luci-app-argon-config \
