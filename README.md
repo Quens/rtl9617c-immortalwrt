@@ -24,8 +24,10 @@ PT1570 系列需要 U-Boot + factory.bin 才能刷入本固件：
 
 U-Boot：使用 rtl9617c-uboot Release 中对应机型的 youhua-pt1570-h10-ct-2p5g.boot.bin，通过 rtl9617c-migration-tools 在原厂系统内刷入；
 
-factory.bin（本机身份与校准）：通过 rtl9617c-factory 在备份文件中提取：
+factory.bin（本机身份与校准）：通过 rtl9617c-factory 在备份文件中提取
+
 rtl9617c-factory build --model youhua-pt1570-h10-ct-2p5g --env mtd1-env.bin --env2 mtd2-env2.bin --static-conf mtd3-static_conf.bin -o pt1570-ct-factory.bin
+
 确认 dump 输出的 BASE_MAC / EPON_MAC / PON_SN / 5G、2.4G 校准都非空；
 
 断电重启按住 Reset 进 U-Boot Web Failsafe（http://192.168.0.1/，网线插 千兆口），依次刷入 factory.bin 与 sysupgrade.itb；
