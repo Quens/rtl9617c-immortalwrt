@@ -1,5 +1,15 @@
 本项目在 crysister/rtl9617c-immortalwrt 基础上，进行基础配置定制。
 
+## iStoreOS 分支 (`istoreos-25.12`)
+
+本分支在 `master` 基础上叠加 iStoreOS 组件，RTL9617C 平台代码保持一致：
+
+- `store` feed（linkease/istore）：`luci-app-store` 应用商店与 `luci-lib-taskd`。
+- `third` feed（jjm2473/openwrt-third）：`luci-theme-argon` 与 `luci-app-argon-config`，替代原先在 CI 中手动克隆主题的步骤。
+- CI 默认选中上述包，并保留中文语言、时区与 RTL9617C 的 PON / PE / QoS 组件。
+
+以上改动尚未经过编译与实机验证。
+
 📦 固件特性
 
 预装 LuCI 应用
