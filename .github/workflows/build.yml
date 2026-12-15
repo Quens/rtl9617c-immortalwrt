@@ -37,14 +37,14 @@ on:
         default: false
         type: boolean
   push:
-    branches: [master]
+    branches: [master, istoreos-25.12]
     paths-ignore:
       - '**.md'
       - 'LICENSES/**'
   release:
     types: [published]
   pull_request:
-    branches: [master]
+    branches: [master, istoreos-25.12]
     paths-ignore:
       - '**.md'
       - 'LICENSES/**'
@@ -198,16 +198,8 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
-      # Argon is not in the LuCI feed. Clone it into package/ like the
-      # QSDK-NSS reference build does, so it is available to defconfig.
-      - name: Add Argon theme
-        shell: bash
-        run: |
-          set -euo pipefail
-          git clone --depth 1 https://github.com/jerrykuku/luci-theme-argon.git package/luci-theme-argon
-          ARGON_COMMIT=$(git -C package/luci-theme-argon rev-parse --short HEAD)
-          git -C package/luci-theme-argon --no-pager log -1 --format='argon %h  %ci  %s'
-          echo "ARGON_COMMIT=$ARGON_COMMIT" >> "$GITHUB_ENV"
+      # Argon and its config app come from the iStoreOS `third` feed now,
+      # so no manual clone into package/ is needed.
 
       - name: Configure firmware
         shell: bash
@@ -226,6 +218,10 @@ jobs:
             echo 'CONFIG_LUCI_LANG_zh_Hans=y'
             echo 'CONFIG_PACKAGE_luci-i18n-base-zh-cn=y'
             echo 'CONFIG_PACKAGE_luci-theme-argon=y'
+            echo 'CONFIG_PACKAGE_luci-app-argon-config=y'
+            # iStoreOS app store (from the `store` feed).
+            echo 'CONFIG_PACKAGE_luci-app-store=y'
+            echo 'CONFIG_PACKAGE_luci-lib-taskd=y'
             echo 'CONFIG_PACKAGE_zoneinfo-asia=y'
             # ONU/PON, PE offload dashboard, QoS v2 (from the rtl9617c feed).
             echo 'CONFIG_PACKAGE_luci-app-rtl9617c-pon=y'
@@ -243,7 +239,10 @@ jobs:
           grep -q "^CONFIG_TARGET_rtl9617c_generic_DEVICE_${PROFILE}=y$" .config \
             || { echo "::error::profile $PROFILE was dropped by defconfig" >&2; exit 1; }
           for sym in CONFIG_LUCI_LANG_zh_Hans CONFIG_PACKAGE_luci-i18n-base-zh-cn \
-                     CONFIG_PACKAGE_luci-theme-argon CONFIG_PACKAGE_zoneinfo-asia \
+                     CONFIG_PACKAGE_luci-theme-argon \
+                     CONFIG_PACKAGE_luci-app-argon-config \
+                     CONFIG_PACKAGE_luci-app-store CONFIG_PACKAGE_luci-lib-taskd \
+                     CONFIG_PACKAGE_zoneinfo-asia \
                      CONFIG_PACKAGE_luci-app-rtl9617c-pon CONFIG_PACKAGE_luci-app-rtl9617c-pe \
                      CONFIG_PACKAGE_luci-app-rtl9617c-qos-v2 \
                      CONFIG_PACKAGE_luci-i18n-rtl9617c-pon-zh-cn \
@@ -258,7 +257,7 @@ jobs:
             || { echo "::error::QoS v2 DPI engine was not enabled" >&2; exit 1; }
           cp .config "config-${PROFILE}.txt"
           echo "target: rtl9617c/generic profile=$PROFILE"
-          grep -E '^CONFIG_(LUCI_LANG|PACKAGE_(luci-theme-argon|zoneinfo-asia|luci-app-rtl9617c|luci-app-ledoff|luci-i18n-(base|rtl9617c)|kmod-rtl9617c-dpi))' .config
+          grep -E '^CONFIG_(LUCI_LANG|PACKAGE_(luci-theme-argon|luci-app-argon-config|luci-app-store|zoneinfo-asia|luci-app-rtl9617c|luci-app-ledoff|luci-i18n-(base|rtl9617c)|kmod-rtl9617c-dpi))' .config
 
       - name: Build firmware
         shell: bash
