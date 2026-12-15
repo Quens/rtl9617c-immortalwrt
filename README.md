@@ -5,9 +5,13 @@
 预装 LuCI 应用
 
 ONU / PON — 线路协议（10G EPON 非对称 / XG-PON）、LOID / ITU-T SN / MAC 认证、DDMI 光功率、OMCI
+
 PE 卸载看板 — 双核 Taroko PE0/PE1 实时利用率与在线自检
+
 QoS v2 — 首包七层 DPI + 硬件流控 / 审计
+
 主题 — luci-theme-argon，中英文界面
+
 WiFi名称密码： ImmortalWrt@ImmortalWrt-5G 默认密码12345678
 
 下载固件
