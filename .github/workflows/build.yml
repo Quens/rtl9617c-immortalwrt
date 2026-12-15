@@ -244,7 +244,8 @@ jobs:
           echo "=== store feed package links ==="
           ls -l package/feeds/store 2>/dev/null || true
           echo "=== generated Kconfig entries for luci-app-store ==="
-          grep -n 'luci-app-store' tmp/.config-package.in 2>/dev/null | head -30 || true
+          grep -n -A22 'config PACKAGE_luci-app-store' tmp/.config-package.in 2>/dev/null | head -30 || true
+          grep -n 'DEFAULT_luci-app-store' tmp/.config-package.in .config 2>/dev/null | head -20 || true
           echo "=== store feed Makefile ==="
           sed -n '1,45p' package/feeds/store/luci-app-store/Makefile 2>/dev/null || true
           echo "=== store dependency symbols ==="
