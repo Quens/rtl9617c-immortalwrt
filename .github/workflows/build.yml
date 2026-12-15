@@ -236,6 +236,8 @@ jobs:
             echo 'CONFIG_PACKAGE_luci-i18n-rtl9617c-pon-zh-cn=y'
             echo 'CONFIG_PACKAGE_luci-i18n-rtl9617c-pe-zh-cn=y'
             echo 'CONFIG_PACKAGE_luci-i18n-rtl9617c-qos-v2-zh-cn=y'
+            # LED control (package/luci-app-ledoff in this repository).
+            echo 'CONFIG_PACKAGE_luci-app-ledoff=y'
             printf '%s\n' "$EXTRA_CONFIG"
           } > .config
           make defconfig
@@ -247,7 +249,8 @@ jobs:
                      CONFIG_PACKAGE_luci-app-rtl9617c-qos-v2 \
                      CONFIG_PACKAGE_luci-i18n-rtl9617c-pon-zh-cn \
                      CONFIG_PACKAGE_luci-i18n-rtl9617c-pe-zh-cn \
-                     CONFIG_PACKAGE_luci-i18n-rtl9617c-qos-v2-zh-cn; do
+                     CONFIG_PACKAGE_luci-i18n-rtl9617c-qos-v2-zh-cn \
+                     CONFIG_PACKAGE_luci-app-ledoff; do
             grep -q "^${sym}=y$" .config \
               || { echo "::error::$sym was dropped by defconfig" >&2; exit 1; }
           done
@@ -256,7 +259,7 @@ jobs:
             || { echo "::error::QoS v2 DPI engine was not enabled" >&2; exit 1; }
           cp .config "config-${PROFILE}.txt"
           echo "target: rtl9617c/generic profile=$PROFILE"
-          grep -E '^CONFIG_(LUCI_LANG|PACKAGE_(luci-theme-argon|zoneinfo-asia|luci-app-rtl9617c|luci-i18n-(base|rtl9617c)|kmod-rtl9617c-dpi))' .config
+          grep -E '^CONFIG_(LUCI_LANG|PACKAGE_(luci-theme-argon|zoneinfo-asia|luci-app-rtl9617c|luci-app-ledoff|luci-i18n-(base|rtl9617c)|kmod-rtl9617c-dpi))' .config
 
       - name: Build firmware
         shell: bash
