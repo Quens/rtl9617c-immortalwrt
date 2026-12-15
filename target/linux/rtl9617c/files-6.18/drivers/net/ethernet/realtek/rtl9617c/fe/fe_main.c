@@ -1043,6 +1043,8 @@ static bool rtl_fe_tx_acct_poll_slot(struct rtl_fe *fe, unsigned int index,
 	pkt_delta = packets - intf->tx_packets_prev;
 	intf->tx_bytes_prev = bytes;
 	intf->tx_packets_prev = packets;
+	if ((byte_delta >> 63) || (pkt_delta >> 31))
+		return false;
 	if (!pkt_delta && !byte_delta)
 		return false;
 	intf->total_bytes += byte_delta;
@@ -1071,6 +1073,8 @@ static bool rtl_fe_rx_acct_poll_slot(struct rtl_fe *fe, unsigned int index,
 	pkt_delta = packets - rx->rx_packets_prev;
 	rx->rx_bytes_prev = bytes;
 	rx->rx_packets_prev = packets;
+	if ((byte_delta >> 63) || (pkt_delta >> 31))
+		return false;
 	if (!pkt_delta && !byte_delta)
 		return false;
 	rx->total_bytes += byte_delta;
@@ -1112,12 +1116,12 @@ static void rtl_fe_rx_acct_get(struct rtl_fe *fe, struct rtl_fe_flow *flow,
 		return;
 
 	rx = &fe->rx_acct[free_idx];
+	if (rtl_fe_rx_counter_read(fe, free_idx, words))
+		return;
 	memset(rx, 0, sizeof(*rx));
 	rx->chain = *chain;
-	if (!rtl_fe_rx_counter_read(fe, free_idx, words)) {
-		rx->rx_bytes_prev = ((u64)words[1] << 32) | words[0];
-		rx->rx_packets_prev = words[2] + words[3];
-	}
+	rx->rx_bytes_prev = ((u64)words[1] << 32) | words[0];
+	rx->rx_packets_prev = words[2] + words[3];
 	rx->users = 1;
 	flow->rx_acct_idx = free_idx;
 	flow->rx_acct_owned = true;
@@ -1275,12 +1279,11 @@ static int rtl_fe_interface_bind_slot(struct rtl_fe *fe,
 		intf->acct = *want;
 		intf->total_bytes = 0;
 		intf->total_packets = 0;
-		intf->tx_bytes_prev = 0;
-		intf->tx_packets_prev = 0;
-		if (!rtl_fe_counter_read(fe, index, words)) {
-			intf->tx_bytes_prev = ((u64)words[1] << 32) | words[0];
-			intf->tx_packets_prev = words[2] + words[3];
-		}
+		ret = rtl_fe_counter_read(fe, index, words);
+		if (ret)
+			return ret;
+		intf->tx_bytes_prev = ((u64)words[1] << 32) | words[0];
+		intf->tx_packets_prev = words[2] + words[3];
 		__set_bit(index, fe->counters);
 	}
 
@@ -2568,7 +2571,7 @@ int rtl_fe_delete(struct rtl_fe *fe, struct rtl_fe_flow *flow)
 {
 	int ret;
 
-	flow->deleting = true;
+	WRITE_ONCE(flow->deleting, true);
 	if (flow->age_swept) {
 		unsigned int row = flow->hash_index / RTL_FE_AGE_SLOTS;
 		unsigned int bit = flow->hash_index % RTL_FE_AGE_SLOTS;
@@ -2653,12 +2656,20 @@ static void rtl_fe_cleanup_work(struct work_struct *work)
 	struct rtl_fe *fe = container_of(to_delayed_work(work), struct rtl_fe,
 					 cleanup_work);
 	struct rtl_fe_flow *flow, *next;
+	int ret, error = 0;
 
 	mutex_lock(&fe->lock);
-	list_for_each_entry_safe(flow, next, &fe->retries, retry)
-		rtl_fe_delete(fe, flow);
+	list_for_each_entry_safe(flow, next, &fe->retries, retry) {
+		ret = rtl_fe_delete(fe, flow);
+		if (ret)
+			error = ret;
+	}
+	if (error)
+		fe->error = error;
 	rtl_fe_collect_ports(fe);
 	mutex_unlock(&fe->lock);
+	if (error)
+		dev_err_ratelimited(fe->dev, "flow entry cleanup failed: %d\n", error);
 }
 
 static void rtl_fe_rule_key(const struct rtl_fe_rule *data,
@@ -3523,7 +3534,7 @@ static int rtl_fe_block_cb(enum tc_setup_type type, void *type_data, void *priv)
 	struct rtl_fe *fe = port->fe;
 	struct rtl_fe_rule data;
 	struct net_device *out_dev = NULL;
-	struct rtl_fe_flow *flow, *next;
+	struct rtl_fe_flow *flow;
 	int ret;
 
 	if (type != TC_SETUP_CLSFLOWER || cls->common.chain_index)
@@ -3555,7 +3566,8 @@ static int rtl_fe_block_cb(enum tc_setup_type type, void *type_data, void *priv)
 		rcu_read_lock();
 		flow = rhashtable_lookup(&fe->cookies, &cls->cookie,
 					 rtl_fe_flow_params);
-		owned = flow && READ_ONCE(flow->input) == port;
+		owned = flow && READ_ONCE(flow->input) == port &&
+			!READ_ONCE(flow->deleting);
 		/* Pairs with smp_store_release() in rtl_fe_install(). */
 		if (owned && smp_load_acquire(&flow->age_swept) &&
 		    READ_ONCE(flow->published) && !READ_ONCE(flow->counted)) {
@@ -3585,36 +3597,38 @@ static int rtl_fe_block_cb(enum tc_setup_type type, void *type_data, void *priv)
 	}
 
 	mutex_lock(&fe->lock);
-	if (!list_empty(&fe->retries)) {
-		list_for_each_entry_safe(flow, next, &fe->retries, retry) {
-			ret = rtl_fe_delete(fe, flow);
-			if (ret)
-				goto unlock;
-		}
-	}
-
 	switch (cls->command) {
 	case FLOW_CLS_REPLACE:
-		ret = rtl_fe_parse_finish(port, &data, out_dev);
-		if (!ret)
-			ret = rtl_fe_install(port, &data, cls->cookie, NULL);
+		if (!list_empty(&fe->retries)) {
+			ret = -EAGAIN;
+		} else {
+			ret = rtl_fe_parse_finish(port, &data, out_dev);
+			if (!ret)
+				ret = rtl_fe_install(port, &data, cls->cookie, NULL);
+		}
 		break;
 	case FLOW_CLS_DESTROY:
 		flow = rtl_fe_flow_find(fe, cls->cookie);
-		ret = flow && flow->input == port ? rtl_fe_delete(fe, flow) : -ENOENT;
+		if (!flow || flow->input != port)
+			ret = -ENOENT;
+		else if (flow->deleting)
+			ret = -EAGAIN;
+		else
+			ret = rtl_fe_delete(fe, flow);
 		rtl_fe_collect_ports(fe);
 		break;
 	case FLOW_CLS_STATS:
 		flow = rtl_fe_flow_find(fe, cls->cookie);
-		ret = flow && flow->input == port ? rtl_fe_stats(fe, flow, cls) : -ENOENT;
+		ret = flow && flow->input == port && !flow->deleting ?
+		       rtl_fe_stats(fe, flow, cls) : -ENOENT;
 		break;
 	default:
 		ret = -EOPNOTSUPP;
 		break;
 	}
-	if (ret && ret != -EOPNOTSUPP && ret != -ENOENT && ret != -EEXIST)
+	if (ret && ret != -EOPNOTSUPP && ret != -ENOENT && ret != -EEXIST &&
+	    ret != -EAGAIN)
 		fe->misses++;
-unlock:
 	mutex_unlock(&fe->lock);
 	return ret;
 }

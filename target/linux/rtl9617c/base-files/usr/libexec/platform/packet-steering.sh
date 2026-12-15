@@ -47,8 +47,9 @@ if [ "$rx_irq_count" -ge 2 ]; then
 		*) rss_enabled=1 ;;
 	esac
 	if [ "$rss_enabled" -eq 1 ]; then
+		fe_sw_offload="$(uci -q get 'firewall.@defaults[0].flow_offloading' 2>/dev/null || true)"
 		fe_hw_offload="$(uci -q get 'firewall.@defaults[0].flow_offloading_hw' 2>/dev/null || true)"
-		if [ "$fe_hw_offload" = "1" ]; then
+		if [ "$fe_sw_offload" = "1" ] && [ "$fe_hw_offload" = "1" ]; then
 			hw_rss_active=1
 		else
 			for st in /sys/kernel/debug/*ethernet*/state; do
