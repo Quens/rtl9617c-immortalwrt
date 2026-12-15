@@ -222,6 +222,8 @@ jobs:
             # iStoreOS app store (from the `store` feed).
             echo 'CONFIG_PACKAGE_luci-app-store=y'
             echo 'CONFIG_PACKAGE_luci-lib-taskd=y'
+            # luci-app-store needs xz-utils when tar xz support is enabled.
+            echo 'CONFIG_PACKAGE_xz-utils=y'
             echo 'CONFIG_PACKAGE_zoneinfo-asia=y'
             # ONU/PON, PE offload dashboard, QoS v2 (from the rtl9617c feed).
             echo 'CONFIG_PACKAGE_luci-app-rtl9617c-pon=y'
@@ -242,18 +244,11 @@ jobs:
           echo "=== store/taskd config symbols ==="
           grep -iE 'CONFIG_PACKAGE_(luci-app-store|luci-lib-taskd|luci-lib-xterm|taskd|script-utils)' .config || true
           echo "=== store feed package links ==="
-          ls -l package/feeds/store 2>/dev/null || true
-          echo "=== generated Kconfig entries for luci-app-store ==="
-          grep -n -A22 'config PACKAGE_luci-app-store' tmp/.config-package.in 2>/dev/null | head -30 || true
-          grep -n 'DEFAULT_luci-app-store' tmp/.config-package.in .config 2>/dev/null | head -20 || true
-          echo "=== store feed Makefile ==="
-          sed -n '1,45p' package/feeds/store/luci-app-store/Makefile 2>/dev/null || true
-          echo "=== store dependency symbols ==="
-          grep -E 'CONFIG_PACKAGE_(curl|tar|libuci-lua|mount-utils|luci-lib-taskd)=?' .config || true
-          for sym in CONFIG_LUCI_LANG_zh_Hans CONFIG_PACKAGE_luci-i18n-base-zh-cn \
+          ls -l package/feeds/store 2>/dev/null || true          for sym in CONFIG_LUCI_LANG_zh_Hans CONFIG_PACKAGE_luci-i18n-base-zh-cn \
                      CONFIG_PACKAGE_luci-theme-argon \
                      CONFIG_PACKAGE_luci-app-argon-config \
                      CONFIG_PACKAGE_luci-app-store CONFIG_PACKAGE_luci-lib-taskd \
+                     CONFIG_PACKAGE_xz-utils \
                      CONFIG_PACKAGE_zoneinfo-asia \
                      CONFIG_PACKAGE_luci-app-rtl9617c-pon CONFIG_PACKAGE_luci-app-rtl9617c-pe \
                      CONFIG_PACKAGE_luci-app-rtl9617c-qos-v2 \
