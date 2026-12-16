@@ -11,20 +11,18 @@ return view.extend({
 	render: function() {
 		var m, s, o;
 
-		m = new form.Map('ledoff', _('灯光控制'),
-			_('统一管理设备的 LED 指示灯。指示灯开启时保持系统默认状态，也可开启定时关闭按时间段熄灭；指示灯关闭时立即熄灭所有灯光，定时关闭与起止时间设置不再生效。保存并应用后约 5 秒内生效。'));
+		m = new form.Map('ledoff', _('指示灯'),
+			_('在这里，您可以开启/关闭所有指示灯。'));
 
 		s = m.section(form.NamedSection, 'main', 'ledoff');
 		s.addremove = false;
 		s.anonymous = false;
 
-		o = s.option(form.Flag, 'enabled', _('指示灯'),
-			_('开启时保持系统默认灯光状态（或按下方定时策略熄灭）；关闭时立即熄灭全部灯光，定时关闭与起止时间设置不再生效。'));
+		o = s.option(form.Flag, 'enabled', _('指示灯'));
 		o.default = '1';
 		o.rmempty = false;
 
-		o = s.option(form.Flag, 'disable_led', _('定时关闭'),
-			_('开启后显示起止时间，并在该时间段内熄灭全部 LED 灯。'));
+		o = s.option(form.Flag, 'disable_led', _('定时关闭'));
 		o.default = '0';
 		o.rmempty = false;
 		o.depends('enabled', '1');

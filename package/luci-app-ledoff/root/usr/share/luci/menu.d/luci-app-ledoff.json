@@ -1,6 +1,6 @@
 {
 	"admin/system/ledoff": {
-		"title": "灯光控制",
+		"title": "指示灯",
 		"order": 60,
 		"action": {
 			"type": "view",
