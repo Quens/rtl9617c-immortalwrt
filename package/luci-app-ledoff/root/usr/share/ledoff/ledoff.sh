@@ -181,15 +181,16 @@ restore_led() {
 
 # The RTL8221B 2.5G PHY jack LED (sysfs name contains "mdio", e.g.
 # "4f4329118.mdio:06:blue:lan") does NOT follow link by itself: it keeps the
-# last brightness written even after the cable is unplugged. Mirror the WAN
-# link state onto it so it lights only while a cable is connected. On other
+# last brightness written even after the cable is unplugged. Mirror the PHY's
+# own netdev link state onto it so it lights only while a cable is connected.
+# The LED belongs to the physical port lan1 regardless of how that port is
+# configured (WAN or LAN/br-lan), so always read lan1's carrier - never the
+# logical "wan" interface, which may point to a different port. On other
 # devices these LEDs do not exist and the loop simply does nothing.
 sync_lan_led_to_link() {
-	local d carrier= wan=
-	[ -e /sys/class/net/wan/carrier ] && wan=wan
-	[ -z "$wan" ] && [ -e /sys/class/net/lan1/carrier ] && wan=lan1
-	[ -n "$wan" ] || return 0
-	carrier="$(cat "/sys/class/net/$wan/carrier" 2>/dev/null)"
+	local d carrier=
+	[ -e /sys/class/net/lan1/carrier ] || return 0
+	carrier="$(cat /sys/class/net/lan1/carrier 2>/dev/null)"
 	[ -n "$carrier" ] || return 0
 	for d in "$LEDS_DIR"/*mdio:* "$LEDS_DIR"/*MDIO:*; do
 		[ -e "$d/brightness" ] || continue
