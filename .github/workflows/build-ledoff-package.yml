@@ -124,19 +124,20 @@ jobs:
           grep -q '^CONFIG_USE_APK=y$' .config \
             || { echo "::error::CONFIG_USE_APK not enabled" >&2; exit 1; }
 
-      - name: Download sources
+      - name: Prepare toolchain and download sources
         shell: bash
         run: |
           set -o pipefail
-          # A fresh runner has an empty dl/ and no host tools. A single-package
-          # compile does not bootstrap host tools such as sed and openssl, nor
-          # fetch host-tool sources like package/utils/lua. Build the host
-          # tools and download the sources explicitly, as a full build would.
-          if ! make -j8 tools/install 2>&1 | tee tools-install.log; then
-            tail -n 80 tools-install.log; exit 1
+          # A single-package compile still needs the host tools (sed, openssl)
+          # and the full cross toolchain (libgcc etc.). `make prepare` builds
+          # both (tools/stamp-compile + toolchain/stamp-compile). Then fetch
+          # all sources, since a fresh runner has an empty dl/ directory.
+          JOBS=$(nproc); [ "$JOBS" -gt 8 ] && JOBS=8
+          if ! make -j"$JOBS" prepare 2>&1 | tee prepare.log; then
+            tail -n 120 prepare.log; exit 1
           fi
-          if ! make -j8 download 2>&1 | tee download.log; then
-            tail -n 80 download.log; exit 1
+          if ! make -j"$JOBS" download 2>&1 | tee download.log; then
+            tail -n 120 download.log; exit 1
           fi
 
       - name: Build APK
