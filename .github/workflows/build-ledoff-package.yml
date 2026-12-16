@@ -131,9 +131,6 @@ jobs:
           # A fresh runner has an empty dl/. Single-package compile does not
           # fetch host-tool sources (e.g. package/utils/lua) on its own, so
           # download everything selected first.
-          if ! make -j8 tools/install 2>&1 | tee tools-install.log; then
-            tail -n 80 tools-install.log; exit 1
-          fi
           if ! make -j8 download 2>&1 | tee download.log; then
             tail -n 80 download.log; exit 1
           fi
