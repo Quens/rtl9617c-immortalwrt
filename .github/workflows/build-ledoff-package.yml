@@ -124,13 +124,27 @@ jobs:
           grep -q '^CONFIG_USE_APK=y$' .config \
             || { echo "::error::CONFIG_USE_APK not enabled" >&2; exit 1; }
 
+      - name: Download sources
+        shell: bash
+        run: |
+          set -o pipefail
+          # A fresh runner has an empty dl/. Single-package compile does not
+          # fetch host-tool sources (e.g. package/utils/lua) on its own, so
+          # download everything selected first.
+          if ! make -j8 download 2>&1 | tee download.log; then
+            tail -n 80 download.log; exit 1
+          fi
+
       - name: Build APK
         shell: bash
         run: |
           set -o pipefail
           JOBS=$(nproc); [ "$JOBS" -gt 8 ] && JOBS=8
-          if ! make -j"$JOBS" package/luci-app-ledoff/compile 2>&1 | tee build-apk.log; then
-            tail -n 100 build-apk.log; exit 1
+          if ! make -j"$JOBS" V=s package/luci-app-ledoff/compile 2>&1 | tee build-apk.log; then
+            echo "::group::build failure detail (last 300 lines)"
+            tail -n 300 build-apk.log
+            echo "::endgroup::"
+            exit 1
           fi
           mkdir -p artifacts
           n=0
@@ -158,8 +172,11 @@ jobs:
           # clear the package stamp so it is repackaged as .ipk
           make package/luci-app-ledoff/clean
           JOBS=$(nproc); [ "$JOBS" -gt 8 ] && JOBS=8
-          if ! make -j"$JOBS" package/luci-app-ledoff/compile 2>&1 | tee build-ipk.log; then
-            tail -n 100 build-ipk.log; exit 1
+          if ! make -j"$JOBS" V=s package/luci-app-ledoff/compile 2>&1 | tee build-ipk.log; then
+            echo "::group::build failure detail (last 300 lines)"
+            tail -n 300 build-ipk.log
+            echo "::endgroup::"
+            exit 1
           fi
           n=0
           while IFS= read -r f; do
