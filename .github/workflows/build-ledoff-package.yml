@@ -124,22 +124,18 @@ jobs:
           grep -q '^CONFIG_USE_APK=y$' .config \
             || { echo "::error::CONFIG_USE_APK not enabled" >&2; exit 1; }
 
-      - name: Prepare toolchain and sources
+      - name: Download sources
         shell: bash
         run: |
           set -o pipefail
-          # A single-package compile does not bootstrap the host tools that
-          # package Makefiles rely on (sed, openssl), nor download the
-          # host-tool sources such as package/utils/lua. A full firmware
-          # build does both implicitly, so do them explicitly here.
-          JOBS=$(nproc); [ "$JOBS" -gt 8 ] && JOBS=8
-          if ! make -j"$JOBS" tools/install 2>&1 | tee tools-install.log; then
-            echo "::group::tools/install failure (last 120 lines)"
-            tail -n 120 tools-install.log; echo "::endgroup::"; exit 1
+          # A fresh runner has an empty dl/. Single-package compile does not
+          # fetch host-tool sources (e.g. package/utils/lua) on its own, so
+          # download everything selected first.
+          if ! make -j8 tools/install 2>&1 | tee tools-install.log; then
+            tail -n 80 tools-install.log; exit 1
           fi
-          if ! make -j"$JOBS" download 2>&1 | tee download.log; then
-            echo "::group::download failure (last 120 lines)"
-            tail -n 120 download.log; echo "::endgroup::"; exit 1
+          if ! make -j8 download 2>&1 | tee download.log; then
+            tail -n 80 download.log; exit 1
           fi
 
       - name: Build APK
