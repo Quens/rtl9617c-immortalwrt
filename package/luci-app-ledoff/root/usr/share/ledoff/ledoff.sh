@@ -179,19 +179,22 @@ restore_led() {
 	fi
 }
 
-# On current firmware the RTL8221B mdio LAN jack LED defaults to
-# brightness 0 (= OFF with standard polarity) and has no trigger, while the
-# other panel LEDs come up lit.  Stock look expects LAN1 lit too, so force it
-# on whenever the plugin is in the normal (LEDs-on) state.  Only touch LEDs
-# that are not owned by a trigger, so a real netdev binding is not fought.
-ensure_mdio_leds_on() {
-	local d t
+# The RTL8221B 2.5G PHY jack LED (sysfs name contains "mdio", e.g.
+# "4f4329118.mdio:06:blue:lan") does NOT follow link by itself: it keeps the
+# last brightness written even after the cable is unplugged. Mirror the WAN
+# link state onto it so it lights only while a cable is connected. On other
+# devices these LEDs do not exist and the loop simply does nothing.
+sync_lan_led_to_link() {
+	local d carrier= wan=
+	[ -e /sys/class/net/wan/carrier ] && wan=wan
+	[ -z "$wan" ] && [ -e /sys/class/net/lan1/carrier ] && wan=lan1
+	[ -n "$wan" ] || return 0
+	carrier="$(cat "/sys/class/net/$wan/carrier" 2>/dev/null)"
+	[ -n "$carrier" ] || return 0
 	for d in "$LEDS_DIR"/*mdio:* "$LEDS_DIR"/*MDIO:*; do
 		[ -e "$d/brightness" ] || continue
-		t="$(active_trigger "$d")"
-		[ -z "$t" ] || [ "$t" = "none" ] || continue
-		[ "$(cat "$d/brightness" 2>/dev/null)" = "1" ] || \
-			echo 1 > "$d/brightness" 2>/dev/null
+		[ "$(cat "$d/brightness" 2>/dev/null)" = "$carrier" ] || \
+			echo "$carrier" > "$d/brightness" 2>/dev/null
 	done
 }
 
@@ -224,8 +227,6 @@ restore_all() {
 	if [ "$had_pon" = "1" ] && [ -x /etc/init.d/pon-leds ]; then
 		/etc/init.d/pon-leds start >/dev/null 2>&1
 	fi
-
-	ensure_mdio_leds_on
 }
 
 daemon() {
@@ -254,6 +255,9 @@ daemon() {
 		else
 			state=on
 			restore_all
+			# RTL8221B PHY jack LED does not track link on its own; mirror
+			# the WAN link state so it is off when no cable is plugged in.
+			sync_lan_led_to_link
 		fi
 
 		if [ "$state" != "$prev_state" ]; then
