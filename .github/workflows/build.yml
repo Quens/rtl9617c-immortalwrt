@@ -198,15 +198,20 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
-      # Argon is not in the LuCI feed. Clone it into package/ like the
-      # QSDK-NSS reference build does, so it is available to defconfig.
-      - name: Add Argon theme
+      # ImmortalWrt's luci feed pins an older luci-theme-argon (3.1.4).
+      # Replace the feed source in place so the package installed by
+      # "feeds install -a" resolves to upstream 3.2.2 during defconfig/build.
+      - name: Replace Argon theme with upstream 3.2.2
         shell: bash
         run: |
           set -euo pipefail
-          git clone --depth 1 https://github.com/jerrykuku/luci-theme-argon.git package/luci-theme-argon
-          ARGON_COMMIT=$(git -C package/luci-theme-argon rev-parse --short HEAD)
-          git -C package/luci-theme-argon --no-pager log -1 --format='argon %h  %ci  %s'
+          ARGON_DIR=feeds/luci/themes/luci-theme-argon
+          rm -rf "$ARGON_DIR"
+          git clone --depth 1 https://github.com/jerrykuku/luci-theme-argon.git "$ARGON_DIR"
+          ARGON_COMMIT=$(git -C "$ARGON_DIR" rev-parse --short HEAD)
+          ARGON_VERSION=$(grep -m1 '^PKG_VERSION:=' "$ARGON_DIR/Makefile" | cut -d= -f2)
+          git -C "$ARGON_DIR" --no-pager log -1 --format='argon %h  %ci  %s'
+          echo "argon version=$ARGON_VERSION commit=$ARGON_COMMIT"
           echo "ARGON_COMMIT=$ARGON_COMMIT" >> "$GITHUB_ENV"
 
       - name: Configure firmware
