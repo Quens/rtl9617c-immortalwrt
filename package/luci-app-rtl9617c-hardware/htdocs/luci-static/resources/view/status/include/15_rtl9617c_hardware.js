@@ -308,8 +308,8 @@ return baseclass.extend({
 			[ _('光链路协议'), activeProtocol(pon) ],
 			[ _('光链路状态'), ponLinkState(pon) ],
 			[ _('光模块温度'), opticalTemperature(pon) ],
-			[ _('端口吞吐 (LAN)'), lanThroughput(pon) ],
-			[ _('端口吞吐 (WAN)'), wanThroughput(pon, wanif, wanStatus) ]
+			[ _('端口吞吐 (WAN)'), wanThroughput(pon, wanif, wanStatus) ],
+			[ _('端口吞吐 (LAN)'), lanThroughput(pon) ]
 		];
 
 		var table = E('table', { 'class': 'table' });
