@@ -107,14 +107,92 @@ function activeProtocol(pon) {
 	return protocolNames[mode] || String(mode);
 }
 
-function rxSignal(pon) {
-	var optical = (pon || {}).optical || {};
-	var serdes = (pon || {}).serdes || {};
+function omciLive(data) {
+	var omci = data.omci, path = data.data_path || {};
 
-	if (optical.rx_los == null && serdes.rx_los == null)
-		return _('未提供');
+	return !!(omci && omci.live &&
+		(omci.session == null || path.session == null ||
+			String(omci.session) === String(path.session)));
+}
 
-	return (flag(optical.rx_los) || flag(serdes.rx_los)) ? _('丢失（LOS）') : _('正常');
+function ponLinkState(data) {
+	data = data || {};
+
+	var serdes = data.serdes || {},
+	    mac = data.mac || {},
+	    mpcp = data.mpcp || {},
+	    optical = data.optical || {};
+
+	if (data.service && data.service.enabled === '0')
+		return _('未启用');
+
+	var failed = [ 'service', 'activation', 'bosa', 'serdes', 'mac', 'mpcp' ].filter(function(name) {
+		return data[name] && data[name].error != null && +data[name].error !== 0;
+	});
+
+	if (failed.length)
+		return _('初始化异常');
+
+	if (flag(optical.tx_fault))
+		return _('光模块发射故障');
+
+	if (flag(optical.rx_los) || flag(serdes.rx_los))
+		return _('接收失光');
+
+	if (!protocolNames[serdes.mode] || serdes.configured == null)
+		return _('状态不可用');
+
+	if (serdes.configured === '0' || mac.enabled === '0' ||
+	    (/^epon/.test(serdes.mode) && mpcp.enabled === '0'))
+		return _('未启用');
+
+	if (/^(gpon|xgpon|xgspon)$/.test(serdes.mode)) {
+		var businessError = [ 'data_path', 'omci' ].filter(function(name) {
+			return data[name] && (name !== 'omci' || omciLive(data)) &&
+				data[name].error != null && +data[name].error !== 0;
+		});
+
+		if (businessError.length)
+			return _('业务配置异常');
+
+		if (!omciLive(data))
+			return _('OMCI 状态不可用');
+
+		if (+data.omci.auth > 1)
+			return _('认证未通过');
+
+		if (mac.activation === 'O5' && flag(mac.prepared))
+			return flag((data.data_path || {}).configured)
+				? _('已激活 · 业务已配置')
+				: _('已激活 · 等待业务下发');
+
+		return _('等待激活');
+	}
+
+	if (!flag(mpcp.enabled) || !/^[0-9a-f]+$/i.test(mpcp.registered || '') ||
+	    !parseInt(mpcp.registered, 16))
+		return _('等待注册');
+
+	var ports = (data.oam_ports || []).filter(function(port) {
+		return port && port.live && port.registered;
+	});
+
+	if (ports.some(function(port) { return port.auth_state === 'rejected'; }))
+		return _('认证未通过');
+
+	var accepted = ports.filter(function(port) {
+		return port.auth_state === 'accepted' && port.discovery_stable;
+	})[0];
+
+	if (accepted) {
+		if (accepted.auth_source === 'ctc-result')
+			return _('已注册 · OLT 认证通过');
+		if (accepted.auth_source === 'mac-discovery')
+			return _('已注册 · OAM 就绪（MAC 模式）');
+		return _('已注册 · OLT 配置已下发');
+	}
+
+	return _('已注册 · 等待认证');
 }
 
 function opticalTemperature(pon) {
@@ -208,8 +286,8 @@ return baseclass.extend({
 			[ _('CPU 占用'), cpuusage.cpuusage || '—' ],
 			[ _('CPU 温度'), cpuTemperature(tempraw) ],
 			[ _('硬件卸载占用'), peUtilisation(pon) ],
-			[ _('运行协议'), activeProtocol(pon) ],
-			[ _('接收光信号'), rxSignal(pon) ],
+			[ _('光链路协议'), activeProtocol(pon) ],
+			[ _('PON / 实时光链路'), ponLinkState(pon) ],
 			[ _('光模块温度'), opticalTemperature(pon) ],
 			[ _('端口吞吐'), portThroughput(pon) ]
 		];
