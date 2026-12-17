@@ -233,17 +233,15 @@ function rateFor(key, stats) {
 		' ↑' + formatRate(Math.max(0, tx - previous.tx) / elapsed);
 }
 
-function lanThroughput(pon) {
-	var ports = ((pon || {}).ports || []).filter(function(port) {
-		return port && /^lan\d+$/.test(port.device || '') && port.statistics;
-	});
-
-	if (!ports.length)
-		return '—';
-
-	return ports.map(function(port) {
-		return port.device + ' ' + rateFor('lan:' + port.device, port.statistics);
-	});
+function lanThroughput(brLanStatus) {
+	// br-lan bridges all wired LAN ports and the WiFi AP interfaces, so its
+	// counters include both wired and wireless LAN traffic. br-lan's tx_bytes
+	// is router->LAN (client download) and rx_bytes is LAN->router (upload);
+	// swap so ↓ is download and ↑ is upload from the LAN client's perspective.
+	var stats = (brLanStatus || {}).statistics;
+	if (stats)
+		stats = { rx_bytes: stats.tx_bytes, tx_bytes: stats.rx_bytes };
+	return rateFor('lan:br-lan-client', stats);
 }
 
 function portStats(pon, device) {
@@ -287,7 +285,8 @@ return baseclass.extend({
 				L.resolveDefault(fs.read('/sys/class/thermal/thermal_zone0/temp'), ''),
 				L.resolveDefault(fs.read('/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq'), ''),
 				L.resolveDefault(fs.read('/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor'), ''),
-				L.resolveDefault(callDeviceStatus(wanif), {})
+				L.resolveDefault(callDeviceStatus(wanif), {}),
+				L.resolveDefault(callDeviceStatus('br-lan'), {})
 			]);
 		});
 	},
@@ -299,6 +298,7 @@ return baseclass.extend({
 		var freqraw = data[3] || '';
 		var governor = String(data[4] || '').trim();
 		var wanStatus = data[5] || {};
+		var brLanStatus = data[6] || {};
 		var wanif = wanDevice() || 'lan1';
 
 		var fields = [
@@ -309,7 +309,7 @@ return baseclass.extend({
 			[ _('光链路状态'), ponLinkState(pon) ],
 			[ _('光模块温度'), opticalTemperature(pon) ],
 			[ _('端口吞吐 (WAN)'), wanThroughput(pon, wanif, wanStatus) ],
-			[ _('端口吞吐 (LAN)'), lanThroughput(pon) ]
+			[ _('端口吞吐 (LAN)'), lanThroughput(brLanStatus) ]
 		];
 
 		var table = E('table', { 'class': 'table' });
