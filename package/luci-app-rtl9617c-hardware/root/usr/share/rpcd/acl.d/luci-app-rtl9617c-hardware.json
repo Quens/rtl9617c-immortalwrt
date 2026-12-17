@@ -1,0 +1,20 @@
+{
+	"luci-app-rtl9617c-hardware": {
+		"description": "Read RTL9617C hardware status for the overview card",
+		"read": {
+			"ubus": {
+				"luci.rtl9617c-pon": [ "status" ],
+				"luci": [ "getCPUUsage" ]
+			},
+			"file": {
+				"/proc/cpuinfo": [ "read" ],
+				"/sys/class/thermal/thermal_zone0/temp": [ "read" ],
+				"/sys/devices/virtual/thermal/thermal_zone0/temp": [ "read" ],
+				"/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq": [ "read" ],
+				"/sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq": [ "read" ],
+				"/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor": [ "read" ],
+				"/sys/devices/system/cpu/cpufreq/policy0/scaling_governor": [ "read" ]
+			}
+		}
+	}
+}
