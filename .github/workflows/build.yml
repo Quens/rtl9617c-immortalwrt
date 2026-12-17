@@ -2,7 +2,7 @@ name: Build RTL9617C firmware
 
 # 云编译入口：
 #   - 手动触发（workflow_dispatch）：可选单个机型 / all，可追加 CONFIG_*，可选发布 Release
-#   - 推送 master：只跑 youhua_pt1570_h10_ct_2p5g 冒烟构建（省资源）
+#   - 推送 master：不触发构建（仅手动 / 发布 Release / PR）
 #   - 发布 Release：全量 10 个机型构建，并把固件追加到该 Release
 #   - PR：只跑单机型冒烟构建
 
@@ -36,11 +36,6 @@ on:
         required: false
         default: false
         type: boolean
-  push:
-    branches: [master]
-    paths-ignore:
-      - '**.md'
-      - 'LICENSES/**'
   release:
     types: [published]
   pull_request:
