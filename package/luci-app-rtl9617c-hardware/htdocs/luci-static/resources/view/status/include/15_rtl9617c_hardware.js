@@ -2,12 +2,20 @@
 'require baseclass';
 'require fs';
 'require rpc';
+'require uci';
 
 var callPonStatus = rpc.declare({
 	object: 'luci.rtl9617c-pon',
 	method: 'status',
 	expect: { '': {} },
 	reject: true
+});
+
+var callDeviceStatus = rpc.declare({
+	object: 'network.device',
+	method: 'status',
+	params: [ 'name' ],
+	expect: { '': {} }
 });
 
 var protocolNames = {
@@ -19,7 +27,7 @@ var protocolNames = {
 	xgspon: 'XGS-PON'
 };
 
-var lastPortSample = null;
+var lastDeviceSample = {};
 
 function flag(v) {
 	return v === '1' || v === 1 || v === true;
@@ -199,23 +207,20 @@ function opticalTemperature(pon) {
 	return (s16(raw) / 256).toFixed(1) + ' °C';
 }
 
-function portThroughput(pon) {
-	var ports = ((pon || {}).ports || []).filter(function(port) {
-		return port && port.device && port.statistics;
-	});
+function wanDevice() {
+	var dev = uci.get('network', 'wan', 'device') || uci.get('network', 'wan', 'ifname');
+	return (typeof dev === 'string' && dev.length) ? dev : null;
+}
+
+function rateFor(key, stats) {
+	stats = stats || {};
+	var rx = Number(stats.rx_bytes), tx = Number(stats.tx_bytes);
+	if (!isFinite(rx) || !isFinite(tx))
+		return '—';
 
 	var now = Date.now();
-	var current = {};
-
-	ports.forEach(function(port) {
-		current[port.device] = {
-			rx: Number(port.statistics.rx_bytes) || 0,
-			tx: Number(port.statistics.tx_bytes) || 0
-		};
-	});
-
-	var previous = lastPortSample;
-	lastPortSample = { time: now, ports: current };
+	var previous = lastDeviceSample[key];
+	lastDeviceSample[key] = { time: now, rx: rx, tx: tx };
 
 	if (!previous)
 		return _('采样中…');
@@ -224,25 +229,40 @@ function portThroughput(pon) {
 	if (!(elapsed > 0))
 		return '—';
 
-	var lines = [];
+	return '↓' + formatRate(Math.max(0, rx - previous.rx) / elapsed) +
+		' ↑' + formatRate(Math.max(0, tx - previous.tx) / elapsed);
+}
 
-	ports.forEach(function(port) {
-		var cur = current[port.device];
-		var old = previous.ports[port.device];
-
-		if (!cur || !old)
-			return;
-
-		if (cur.rx === 0 && cur.tx === 0)
-			return;
-
-		var rx = Math.max(0, cur.rx - old.rx) / elapsed;
-		var tx = Math.max(0, cur.tx - old.tx) / elapsed;
-
-		lines.push(port.device + ' ↓' + formatRate(rx) + ' ↑' + formatRate(tx));
+function lanThroughput(pon) {
+	var ports = ((pon || {}).ports || []).filter(function(port) {
+		return port && /^lan\d+$/.test(port.device || '') && port.statistics;
 	});
 
-	return lines.length ? lines : '—';
+	if (!ports.length)
+		return '—';
+
+	return ports.map(function(port) {
+		return port.device + ' ' + rateFor('lan:' + port.device, port.statistics);
+	});
+}
+
+function portStats(pon, device) {
+	var ports = (pon || {}).ports || [];
+	for (var i = 0; i < ports.length; i++) {
+		if (ports[i] && ports[i].device === device && ports[i].statistics)
+			return ports[i].statistics;
+	}
+	return null;
+}
+
+function wanThroughput(pon, wanif, deviceStatus) {
+	if (!wanif)
+		return _('未提供');
+
+	// Physical WAN ports (lan1-4, pon0) are all present in PON status;
+	// virtual ones (e.g. pppoe-wan) fall back to network.device status.
+	var stats = portStats(pon, wanif) || (deviceStatus || {}).statistics;
+	return rateFor('wan:' + wanif, stats);
 }
 
 function cellValue(value) {
@@ -258,13 +278,18 @@ return baseclass.extend({
 	title: _('硬件'),
 
 	load: function() {
-		return Promise.all([
-			L.resolveDefault(callPonStatus(), {}),
-			L.resolveDefault(fs.read('/proc/cpuinfo'), ''),
-			L.resolveDefault(fs.read('/sys/class/thermal/thermal_zone0/temp'), ''),
-			L.resolveDefault(fs.read('/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq'), ''),
-			L.resolveDefault(fs.read('/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor'), '')
-		]);
+		return L.resolveDefault(uci.load('network'), null).then(function() {
+			var wanif = wanDevice() || 'lan1';
+
+			return Promise.all([
+				L.resolveDefault(callPonStatus(), {}),
+				L.resolveDefault(fs.read('/proc/cpuinfo'), ''),
+				L.resolveDefault(fs.read('/sys/class/thermal/thermal_zone0/temp'), ''),
+				L.resolveDefault(fs.read('/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq'), ''),
+				L.resolveDefault(fs.read('/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor'), ''),
+				L.resolveDefault(callDeviceStatus(wanif), {})
+			]);
+		});
 	},
 
 	render: function(data) {
@@ -273,6 +298,8 @@ return baseclass.extend({
 		var tempraw = data[2] || '';
 		var freqraw = data[3] || '';
 		var governor = String(data[4] || '').trim();
+		var wanStatus = data[5] || {};
+		var wanif = wanDevice() || 'lan1';
 
 		var fields = [
 			[ _('处理器'), cpuSummary(cpuinfo, freqraw, governor) ],
@@ -281,7 +308,8 @@ return baseclass.extend({
 			[ _('光链路协议'), activeProtocol(pon) ],
 			[ _('光链路状态'), ponLinkState(pon) ],
 			[ _('光模块温度'), opticalTemperature(pon) ],
-			[ _('端口吞吐'), portThroughput(pon) ]
+			[ _('端口吞吐 (LAN)'), lanThroughput(pon) ],
+			[ _('端口吞吐 (WAN)'), wanThroughput(pon, wanif, wanStatus) ]
 		];
 
 		var table = E('table', { 'class': 'table' });
