@@ -10,11 +10,6 @@ var callPonStatus = rpc.declare({
 	reject: true
 });
 
-var callCPUUsage = rpc.declare({
-	object: 'luci',
-	method: 'getCPUUsage'
-});
-
 var protocolNames = {
 	epon: 'EPON',
 	'epon-d10g': _('10G EPON（非对称）'),
@@ -265,7 +260,6 @@ return baseclass.extend({
 	load: function() {
 		return Promise.all([
 			L.resolveDefault(callPonStatus(), {}),
-			L.resolveDefault(callCPUUsage(), {}),
 			L.resolveDefault(fs.read('/proc/cpuinfo'), ''),
 			L.resolveDefault(fs.read('/sys/class/thermal/thermal_zone0/temp'), ''),
 			L.resolveDefault(fs.read('/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq'), ''),
@@ -275,19 +269,17 @@ return baseclass.extend({
 
 	render: function(data) {
 		var pon = data[0] || {};
-		var cpuusage = data[1] || {};
-		var cpuinfo = data[2] || '';
-		var tempraw = data[3] || '';
-		var freqraw = data[4] || '';
-		var governor = String(data[5] || '').trim();
+		var cpuinfo = data[1] || '';
+		var tempraw = data[2] || '';
+		var freqraw = data[3] || '';
+		var governor = String(data[4] || '').trim();
 
 		var fields = [
 			[ _('处理器'), cpuSummary(cpuinfo, freqraw, governor) ],
-			[ _('CPU 占用'), cpuusage.cpuusage || '—' ],
 			[ _('CPU 温度'), cpuTemperature(tempraw) ],
-			[ _('硬件卸载占用'), peUtilisation(pon) ],
+			[ _('硬件卸载使用率(%)'), peUtilisation(pon) ],
 			[ _('光链路协议'), activeProtocol(pon) ],
-			[ _('PON / 实时光链路'), ponLinkState(pon) ],
+			[ _('光链路状态'), ponLinkState(pon) ],
 			[ _('光模块温度'), opticalTemperature(pon) ],
 			[ _('端口吞吐'), portThroughput(pon) ]
 		];
