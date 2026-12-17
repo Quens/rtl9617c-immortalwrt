@@ -8,10 +8,8 @@ name: Build luci-app-ledoff package (APK + IPK)
 #   - .ipk  for opkg/ipk-based firmware (older OpenWrt / ImmortalWrt)
 #
 # Triggers:
-#   - push to master touching the package or this workflow -> build + publish
-#     to the stable `ledoff-latest` release (so other devices always have a
-#     fixed download URL).
-#   - manual workflow_dispatch -> build + publish to a chosen tag.
+#   - manual workflow_dispatch only -> build + publish to a chosen tag.
+#     (push triggers intentionally removed; publish when you are ready.)
 
 on:
   workflow_dispatch:
@@ -26,11 +24,6 @@ on:
         required: false
         default: true
         type: boolean
-  push:
-    branches: [master]
-    paths:
-      - 'package/luci-app-ledoff/**'
-      - '.github/workflows/build-ledoff-package.yml'
 
 permissions:
   contents: write
