@@ -3,7 +3,8 @@
 		"description": "Read RTL9617C hardware status for the overview card",
 		"read": {
 			"ubus": {
-				"luci.rtl9617c-pon": [ "status" ]
+				"luci.rtl9617c-pon": [ "status" ],
+				"network.device": [ "status" ]
 			},
 			"file": {
 				"/proc/cpuinfo": [ "read" ],
