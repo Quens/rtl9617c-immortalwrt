@@ -2,9 +2,8 @@ name: Build RTL9617C firmware
 
 # 云编译入口：
 #   - 手动触发（workflow_dispatch）：可选单个机型 / all，可追加 CONFIG_*，可选发布 Release
-#   - 推送 master：不触发构建（仅手动 / 发布 Release / PR）
+#   - 推送 master / PR：不触发构建（仅手动 / 发布 Release）
 #   - 发布 Release：全量 10 个机型构建，并把固件追加到该 Release
-#   - PR：只跑单机型冒烟构建
 
 on:
   workflow_dispatch:
@@ -38,11 +37,6 @@ on:
         type: boolean
   release:
     types: [published]
-  pull_request:
-    branches: [master]
-    paths-ignore:
-      - '**.md'
-      - 'LICENSES/**'
 
 permissions:
   contents: write
