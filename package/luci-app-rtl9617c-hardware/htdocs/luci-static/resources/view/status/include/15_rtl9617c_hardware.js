@@ -53,27 +53,21 @@ function formatRate(bps) {
 	return v.toFixed(i ? 1 : 0) + ' ' + units[i];
 }
 
-function cpuSummary(cpuinfo, freqraw, governor) {
+function cpuSummary(cpuinfo, freqraw) {
 	var info = cpuinfo || '';
-	var model = '';
-	var m = /^model name\s*:\s*(.+)$/m.exec(info) || /^Processor\s*:\s*(.+)$/m.exec(info);
-	if (m)
-		model = m[1].trim();
-
 	var cores = (info.match(/^processor\s*:/gm) || []).length;
 	var parts = [];
 
-	if (model)
-		parts.push(model + (cores > 1 ? ' ×' + cores : ''));
+	// /proc/cpuinfo only exposes the generic ARM core name
+	// ("ARMv8 Processor rev 0 (v8l)") on this SoC, so show the board SoC
+	// name instead of the raw ARM string.
+	parts.push('Realtek RTL9617C' + (cores > 1 ? ' Quad' : ''));
 
 	var freq = Number(freqraw);
 	if (isFinite(freq) && freq > 0)
 		parts.push((freq / 1000000).toFixed(1) + ' GHz');
 
-	if (governor)
-		parts.push(governor);
-
-	return parts.length ? parts.join(' · ') : '—';
+	return parts.join(' · ');
 }
 
 function cpuTemperature(raw) {
@@ -284,7 +278,6 @@ return baseclass.extend({
 				L.resolveDefault(fs.read('/proc/cpuinfo'), ''),
 				L.resolveDefault(fs.read('/sys/class/thermal/thermal_zone0/temp'), ''),
 				L.resolveDefault(fs.read('/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq'), ''),
-				L.resolveDefault(fs.read('/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor'), ''),
 				L.resolveDefault(callDeviceStatus(wanif), {}),
 				L.resolveDefault(callDeviceStatus('br-lan'), {})
 			]);
@@ -296,13 +289,12 @@ return baseclass.extend({
 		var cpuinfo = data[1] || '';
 		var tempraw = data[2] || '';
 		var freqraw = data[3] || '';
-		var governor = String(data[4] || '').trim();
-		var wanStatus = data[5] || {};
-		var brLanStatus = data[6] || {};
+		var wanStatus = data[4] || {};
+		var brLanStatus = data[5] || {};
 		var wanif = wanDevice() || 'lan1';
 
 		var fields = [
-			[ _('处理器'), cpuSummary(cpuinfo, freqraw, governor) ],
+			[ _('处理器'), cpuSummary(cpuinfo, freqraw) ],
 			[ _('CPU 温度'), cpuTemperature(tempraw) ],
 			[ _('硬件卸载使用率(%)'), peUtilisation(pon) ],
 			[ _('光链路协议'), activeProtocol(pon) ],
