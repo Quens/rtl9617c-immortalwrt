@@ -68,6 +68,81 @@ on:
         options:
           - 'true'
           - 'false'
+      openclash:
+        description: '可选插件：OpenClash（自动切换 dnsmasq-full，首次编译较慢）'
+        required: false
+        default: false
+        type: boolean
+      passwall2:
+        description: '可选插件：PassWall 2（拉取 openwrt-passwall2 + passwall-packages）'
+        required: false
+        default: false
+        type: boolean
+      mosdns:
+        description: '可选插件：MosDNS（拉取 luci-app-mosdns + geo2txt）'
+        required: false
+        default: false
+        type: boolean
+      lucky:
+        description: '可选插件：Lucky（DDNS / 反向代理）'
+        required: false
+        default: false
+        type: boolean
+      wireguard:
+        description: '可选插件：WireGuard（wireguard-tools + luci-proto-wireguard）'
+        required: false
+        default: false
+        type: boolean
+      extra_packages:
+        description: '额外编译的 package（空格或逗号分隔，如 luci-app-ttyd kmod-usb-storage；插件请优先用上面的勾选项）'
+        required: false
+        default: ''
+        type: string
+      rtl9617c_pon:
+        description: '9617c 组件：PON 控制套件（rtl9617c-pon-control + luci-app-rtl9617c-pon）'
+        required: false
+        default: true
+        type: boolean
+      rtl9617c_pe:
+        description: '9617c 组件：PE 双核协处理器（rtl9617c-pe-offload + luci-app-rtl9617c-pe）'
+        required: false
+        default: true
+        type: boolean
+      rtl9617c_qos_v2:
+        description: '9617c 组件：QoS v2 智能硬件流控（luci-app-rtl9617c-qos-v2）'
+        required: false
+        default: true
+        type: boolean
+      rtl9617c_qos_v1:
+        description: '9617c 组件：旧版 QoS v1（与 QoS v2 互斥）'
+        required: false
+        default: false
+        type: boolean
+      rtl9617c_iptv_v2:
+        description: '9617c 组件：IPTV v2 融合套件（luci-app-rtl9617c-iptv-v2）'
+        required: false
+        default: true
+        type: boolean
+      rtl9617c_multiwan:
+        description: '9617c 组件：多宽带业务总控（luci-app-rtl9617c-multiwan）'
+        required: false
+        default: false
+        type: boolean
+      rtl9617c_status_temp:
+        description: '9617c 组件：状态页温度挂件（依赖 PON 组件）'
+        required: false
+        default: true
+        type: boolean
+      rtl9617c_fttr:
+        description: '9617c 组件：FTTR 控制中心（仅天邑 TYFZA1 机型生效）'
+        required: false
+        default: true
+        type: boolean
+      rtl9617c_fxs:
+        description: '9617c 组件：FXS 电话口 / H.248（仅带电话口的机型生效）'
+        required: false
+        default: true
+        type: boolean
 
 # =========================================================
 # 机型表（与上面 profile 下拉的 options 一一对应，改机型时两处一起改）
@@ -183,6 +258,13 @@ jobs:
         git log -1 --pretty=format:'  日期: %ci%n  标题: %s%n'
 
     - name: Load custom feeds
+      env:
+        ADD_OPENCLASH: ${{ github.event.inputs.openclash || 'false' }}
+        ADD_PASSWALL2: ${{ github.event.inputs.passwall2 || 'false' }}
+        ADD_MOSDNS: ${{ github.event.inputs.mosdns || 'false' }}
+        ADD_LUCKY: ${{ github.event.inputs.lucky || 'false' }}
+        ADD_FTTR: ${{ github.event.inputs.rtl9617c_fttr || 'true' }}
+        ADD_FXS: ${{ github.event.inputs.rtl9617c_fxs || 'true' }}
       run: |
         [ -n "$FEEDS_CONF" ] && [ -e "$FEEDS_CONF" ] && mv "$FEEDS_CONF" openwrt/feeds.conf.default
         chmod +x "$DIY_P1_SH"
@@ -253,6 +335,26 @@ jobs:
         chmod +x "$DIY_P2_SH"
         cd openwrt
         "$GITHUB_WORKSPACE/$DIY_P2_SH"
+
+    - name: 应用可选插件与额外软件包
+      env:
+        OPT_RTL9617C_PON: ${{ github.event.inputs.rtl9617c_pon || 'true' }}
+        OPT_RTL9617C_PE: ${{ github.event.inputs.rtl9617c_pe || 'true' }}
+        OPT_RTL9617C_QOS_V2: ${{ github.event.inputs.rtl9617c_qos_v2 || 'true' }}
+        OPT_RTL9617C_QOS_V1: ${{ github.event.inputs.rtl9617c_qos_v1 || 'false' }}
+        OPT_RTL9617C_IPTV_V2: ${{ github.event.inputs.rtl9617c_iptv_v2 || 'true' }}
+        OPT_RTL9617C_MULTIWAN: ${{ github.event.inputs.rtl9617c_multiwan || 'false' }}
+        OPT_RTL9617C_STATUS_TEMP: ${{ github.event.inputs.rtl9617c_status_temp || 'true' }}
+        OPT_OPENCLASH: ${{ github.event.inputs.openclash || 'false' }}
+        OPT_PASSWALL2: ${{ github.event.inputs.passwall2 || 'false' }}
+        OPT_MOSDNS: ${{ github.event.inputs.mosdns || 'false' }}
+        OPT_LUCKY: ${{ github.event.inputs.lucky || 'false' }}
+        OPT_WIREGUARD: ${{ github.event.inputs.wireguard || 'false' }}
+        EXTRA_PACKAGES: ${{ github.event.inputs.extra_packages || '' }}
+        OPTIONAL_PACKAGES_FILE: ${{ runner.temp }}/optional-packages.txt
+      run: |
+        cd openwrt
+        bash "$GITHUB_WORKSPACE/.github/scripts/apply-extra-packages.sh"
 
     - name: 强制目标平台与机型
       run: |
@@ -455,6 +557,12 @@ jobs:
         cat "$CLEAN"
 
         cd openwrt
+        # 若启用了 OpenClash，dnsmasq 由 dnsmasq-full 取代（OpenClash 的硬依赖）
+        HAS_DNSMASQ_FULL=""
+        if grep -q '^CONFIG_PACKAGE_dnsmasq-full=y' .config; then
+          HAS_DNSMASQ_FULL=1
+        fi
+        OPT_LIST="${RUNNER_TEMP:-/tmp}/optional-packages.txt"
         MISS=""
         BAD=""
         OK=""
@@ -465,12 +573,20 @@ jobs:
           case "$p" in
             \!*)
               q="${p#!}"
+              # 本次 workflow 明确勾选/填写的包允许覆盖默认禁用项
+              if [ -f "$OPT_LIST" ] && grep -qxF "$q" "$OPT_LIST"; then
+                continue
+              fi
               if grep -q "^CONFIG_PACKAGE_${q}=y" .config; then
                 echo "::error::${q} 不应启用（清单里带 ! 前缀）"
                 BAD="$BAD $q"
               fi
               ;;
             *)
+              if [ "$p" = "dnsmasq" ] && [ -n "$HAS_DNSMASQ_FULL" ]; then
+                OK="$OK dnsmasq-full"
+                continue
+              fi
               if grep -q "^CONFIG_PACKAGE_${p}=y" .config; then
                 OK="$OK $p"
               else
@@ -491,6 +607,31 @@ jobs:
           exit 1
         fi
         echo "✅ 关键包校验通过:$OK"
+
+    - name: 校验可选插件与额外包
+      env:
+        OPTIONAL_PACKAGES_FILE: ${{ runner.temp }}/optional-packages.txt
+      run: |
+        cd openwrt
+        if [ ! -f "$OPTIONAL_PACKAGES_FILE" ] || [ ! -s "$OPTIONAL_PACKAGES_FILE" ]; then
+          echo "本次没有选择可选插件 / 额外包"
+          exit 0
+        fi
+        MISS=""
+        while IFS= read -r pkg; do
+          if [ -z "$pkg" ]; then
+            continue
+          fi
+          if ! grep -q "^CONFIG_PACKAGE_${pkg}=y" .config; then
+            MISS="$MISS $pkg"
+          fi
+        done < "$OPTIONAL_PACKAGES_FILE"
+        if [ -n "$MISS" ]; then
+          echo "::error::以下可选插件/额外包在 defconfig 后没有生效:$MISS"
+          echo "::error::请检查包名是否存在于 feeds，或依赖是否满足（插件源是否拉取成功）"
+          exit 1
+        fi
+        echo "✅ 可选插件/额外包校验通过: $(tr '\n' ' ' < "$OPTIONAL_PACKAGES_FILE")"
 
     # =========================================================
     # 工具链缓存
