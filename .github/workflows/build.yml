@@ -210,9 +210,9 @@ jobs:
         run: |
           set -euo pipefail
           {
-            echo 'CONFIG_TARGET_rtl9617c=y'
-            echo 'CONFIG_TARGET_rtl9617c_generic=y'
-            echo "CONFIG_TARGET_rtl9617c_generic_DEVICE_${PROFILE}=y"
+            echo 'CONFIG_TARGET_taurus=y'
+            echo 'CONFIG_TARGET_taurus_generic=y'
+            echo "CONFIG_TARGET_taurus_generic_DEVICE_${PROFILE}=y"
             echo 'CONFIG_TARGET_ROOTFS_INITRAMFS=y'
             echo 'CONFIG_TARGET_INITRAMFS_COMPRESSION_GZIP=y'
             echo 'CONFIG_CCACHE=y'
@@ -243,7 +243,7 @@ jobs:
             printf '%s\n' "$EXTRA_CONFIG"
           } > .config
           make defconfig
-          grep -q "^CONFIG_TARGET_rtl9617c_generic_DEVICE_${PROFILE}=y$" .config \
+          grep -q "^CONFIG_TARGET_taurus_generic_DEVICE_${PROFILE}=y$" .config \
             || { echo "::error::profile $PROFILE was dropped by defconfig" >&2; exit 1; }
           for sym in CONFIG_LUCI_LANG_zh_Hans CONFIG_PACKAGE_luci-i18n-base-zh-cn \
                      CONFIG_PACKAGE_luci-theme-argon CONFIG_PACKAGE_zoneinfo-asia \
@@ -263,7 +263,7 @@ jobs:
           grep -qE '^CONFIG_PACKAGE_(luci-app-rtl9617c-qos-v2_WITH_DPI|kmod-rtl9617c-dpi)=y$' .config \
             || { echo "::error::QoS v2 DPI engine was not enabled" >&2; exit 1; }
           cp .config "config-${PROFILE}.txt"
-          echo "target: rtl9617c/generic profile=$PROFILE"
+          echo "target: taurus/generic profile=$PROFILE"
           grep -E '^CONFIG_(LUCI_LANG|PACKAGE_(luci-theme-argon|zoneinfo-asia|luci-app-rtl9617c|luci-app-ledoff|luci-i18n-(base|rtl9617c)|kmod-rtl9617c-dpi))' .config
 
       - name: Build firmware
@@ -286,7 +286,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          BIN=bin/targets/rtl9617c/generic
+          BIN=bin/targets/taurus/generic
           mkdir -p artifacts
           while IFS= read -r f; do
             cp "$f" "artifacts/${PROFILE}-$(basename "$f")"
