@@ -229,6 +229,9 @@ jobs:
             echo 'CONFIG_PACKAGE_luci-i18n-rtl9617c-pon-zh-cn=y'
             echo 'CONFIG_PACKAGE_luci-i18n-rtl9617c-pe-zh-cn=y'
             echo 'CONFIG_PACKAGE_luci-i18n-rtl9617c-qos-v2-zh-cn=y'
+            # Unified Multi-WAN / Port-VLAN binding & policy steering.
+            echo 'CONFIG_PACKAGE_luci-app-rtl9617c-multiwan=y'
+            echo 'CONFIG_PACKAGE_luci-i18n-rtl9617c-multiwan-zh-cn=y'
             # LED control (package/luci-app-ledoff in this repository).
             echo 'CONFIG_PACKAGE_luci-app-ledoff=y'
             # Hardware status card (package/luci-app-rtl9617c-hardware in this repository).
@@ -252,6 +255,8 @@ jobs:
                      CONFIG_PACKAGE_luci-i18n-rtl9617c-pon-zh-cn \
                      CONFIG_PACKAGE_luci-i18n-rtl9617c-pe-zh-cn \
                      CONFIG_PACKAGE_luci-i18n-rtl9617c-qos-v2-zh-cn \
+                     CONFIG_PACKAGE_luci-app-rtl9617c-multiwan \
+                     CONFIG_PACKAGE_luci-i18n-rtl9617c-multiwan-zh-cn \
                      CONFIG_PACKAGE_luci-app-ledoff CONFIG_PACKAGE_luci-app-rtl9617c-hardware \
                      CONFIG_PACKAGE_kmod-nft-tproxy CONFIG_PACKAGE_kmod-nft-socket \
                      CONFIG_PACKAGE_kmod-tun CONFIG_PACKAGE_kmod-wireguard \
