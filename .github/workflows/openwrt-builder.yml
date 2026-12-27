@@ -68,6 +68,16 @@ on:
         options:
           - 'true'
           - 'false'
+      enable_ccache:
+        description: '启用 ccache + sccache 编译器缓存（大幅加速二次编译）'
+        required: false
+        default: true
+        type: boolean
+      use_rust_prebuilt:
+        description: '使用 ImmortalWrt 预编译 Rust 工具链（避免每次源码编译 LLVM 耗时 ~114 分钟）'
+        required: false
+        default: true
+        type: boolean
       openclash:
         description: '可选插件：OpenClash（自动切换 dnsmasq-full，首次编译较慢）'
         required: false
@@ -185,6 +195,8 @@ env:
   UPLOAD_RELEASE: ${{ github.event.inputs.upload_release || 'true' }}
   # 复用工具链：true = 工具链没变就吃缓存（默认）；false = 忽略缓存强制重编工具链
   REUSE_TOOLCHAIN: ${{ github.event.inputs.reuse_toolchain || 'true' }}
+  ENABLE_CCACHE: ${{ github.event.inputs.enable_ccache || 'true' }}
+  USE_RUST_PREBUILT: ${{ github.event.inputs.use_rust_prebuilt || 'true' }}
 
   TZ: Asia/Shanghai
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -445,6 +457,36 @@ jobs:
           fi
         } >> .config
 
+        # 启用 ccache / 预编译 Rust 工具链 / sccache（在 defconfig 前写入）
+        if [ "${ENABLE_CCACHE}" = "true" ] || [ "${USE_RUST_PREBUILT}" = "true" ]; then
+          sed -i -E '/^#? ?CONFIG_(DEVEL|CCACHE|CCACHE_DIR|RUST_TOOLCHAINOPTS|RUST_TOOLCHAIN_NONE|RUST_TOOLCHAIN_BUILD|RUST_TOOLCHAIN_PREBUILT|RUST_TOOLCHAIN_HOST|USE_RUST_BUILD|USE_RUST_PREBUILT|USE_RUST_HOST|USE_RUST_TOOLCHAIN|RUST_SCCACHE|RUST_SCCACHE_DIR|KERNEL_RUST|BUILD_BINDGEN|USE_CBINDGEN|USE_CORROSION)[= ]/d' .config
+          echo "CONFIG_DEVEL=y" >> .config
+        fi
+        if [ "${ENABLE_CCACHE}" = "true" ]; then
+          echo "CONFIG_CCACHE=y" >> .config
+          echo 'CONFIG_CCACHE_DIR=""' >> .config
+        fi
+        if [ "${USE_RUST_PREBUILT}" = "true" ]; then
+          {
+            echo "CONFIG_RUST_TOOLCHAINOPTS=y"
+            echo "# CONFIG_RUST_TOOLCHAIN_NONE is not set"
+            echo "# CONFIG_RUST_TOOLCHAIN_BUILD is not set"
+            echo "CONFIG_RUST_TOOLCHAIN_PREBUILT=y"
+            echo "# CONFIG_RUST_TOOLCHAIN_HOST is not set"
+            echo "CONFIG_USE_RUST_PREBUILT=y"
+            echo "CONFIG_USE_RUST_TOOLCHAIN=y"
+            # 显式关闭内核 Rust / bindgen / cbindgen / corrosion，防止连带拉起 tools/llvm-bpf 源码编译
+            echo "# CONFIG_KERNEL_RUST is not set"
+            echo "# CONFIG_BUILD_BINDGEN is not set"
+            echo "# CONFIG_USE_CBINDGEN is not set"
+            echo "# CONFIG_USE_CORROSION is not set"
+          } >> .config
+          if [ "${ENABLE_CCACHE}" = "true" ]; then
+            echo "CONFIG_RUST_SCCACHE=y" >> .config
+            echo 'CONFIG_RUST_SCCACHE_DIR=""' >> .config
+          fi
+        fi
+
         # 写前自检：这些符号在 .config 里必须各有且只有 1 处。
         # 重复会让 kconfig 按「最后一个生效」，含义完全不可控。
         echo "--- 追加后符号唯一性检查 ---"
@@ -482,6 +524,33 @@ jobs:
           grep -n -B2 "changes choice state" "${DC_LOG}" | sed 's/^/::error::  /'
           echo "::error::常见原因：同时写了 CONFIG_TARGET_MULTI_PROFILE=y 和 CONFIG_TARGET_taurus_generic_DEVICE_<profile>=y"
           exit 1
+        fi
+
+        # 硬校验加速开关是否生效，并防止意外拉起 tools/llvm-bpf 源码编译
+        if [ "${ENABLE_CCACHE}" = "true" ]; then
+          if ! grep -q '^CONFIG_CCACHE=y$' .config; then
+            echo "::error::CONFIG_CCACHE=y 在 defconfig 后未生效"
+            exit 1
+          fi
+          echo "✅ ccache 已启用 (CONFIG_CCACHE=y)"
+        fi
+        if [ "${USE_RUST_PREBUILT}" = "true" ]; then
+          for sym in CONFIG_USE_RUST_PREBUILT CONFIG_USE_RUST_TOOLCHAIN; do
+            if ! grep -q "^${sym}=y$" .config; then
+              echo "::error::预编译 Rust 符号在 defconfig 后未生效: ${sym}"
+              exit 1
+            fi
+          done
+          if grep -q '^CONFIG_USE_LLVM_BUILD=y$' .config; then
+            echo "::error::CONFIG_USE_LLVM_BUILD=y 被意外拉起，会触发长时间 LLVM 源码编译，已拦截"
+            grep -E '^CONFIG_(KERNEL_RUST|BUILD_BINDGEN|USE_LLVM|BPF_TOOLCHAIN)' .config || true
+            exit 1
+          fi
+          if [ "${ENABLE_CCACHE}" = "true" ] && ! grep -q '^CONFIG_RUST_SCCACHE=y$' .config; then
+            echo "::error::CONFIG_RUST_SCCACHE=y 在 defconfig 后未生效"
+            exit 1
+          fi
+          echo "✅ 预编译 Rust 工具链已启用 (CONFIG_USE_RUST_PREBUILT=y, sccache=$(grep -c '^CONFIG_RUST_SCCACHE=y$' .config || true), USE_LLVM_BUILD=n)"
         fi
 
         if [ "${PROFILE}" != "all" ]; then
@@ -687,16 +756,118 @@ jobs:
           staging_dir/toolchain-*
           build_dir/toolchain-*
           build_dir/host
-        key: toolchain-v3-${{ steps.tc.outputs.fingerprint }}
-        # 兜底顺序 v2 → v1：
-        #   v2 = 内容齐（含 build_dir/host），但戳记只推到「现在」→ 命中后仍会重编
-        #   v1 = 只有 staging_dir，连 build_dir/host 都没有
-        # v3 与 v2 的内容完全一样，唯一区别是编译前会把戳记推到未来，
-        # 所以「前缀命中 v2」这一次不会重编，编完直接存成 v3；
-        # 之后三个分支都精确命中 v3，不再有任何前缀命中。
+        # v4 纳入了 ccache / 预编译 Rust / sccache 工具指纹，刻意不兜底到 v3，
+        # 避免把旧版 feeds/packages/lang/rust 宿主工具混进预编译 Rust 环境。
+        key: toolchain-v4-${{ steps.tc.outputs.fingerprint }}
+
+    - name: 计算下载与 hostpkg 缓存 key
+      id: dlkey
+      run: |
+        # 不用 ${{ hashFiles('openwrt/.config') }}：源码在 /workdir，
+        # workspace 里只有一个符号链接，hashFiles 走软链不可靠，可能返回空串
+        # → key 退化成 "dl-"，所有配置共用一个缓存。
+        #
+        # ⚠ 也不能直接 md5sum 整个 .config。
+        #   make defconfig 会给 feeds 里每个包都写一行
+        #   「# CONFIG_PACKAGE_xxx is not set」，而 feeds 每天从上游拉新、包会增删，
+        #   这一行也跟着增删 → 哈希漂移 → key 每次构建都不一样。
+        #   只取「真正生效的设置」（非注释、非空行）即可：上游增删包不影响 key，
+        #   只有自己加减包或改目标平台时才换 key。
+        # ⚠ sort 必须锁 LC_ALL=C（防止不同 locale 导致顺序与 md5 漂移）。
+        H=$(LC_ALL=C grep -vE '^[[:space:]]*#|^[[:space:]]*$' /workdir/openwrt/.config \
+            | LC_ALL=C sort | md5sum | cut -c1-16)
+        # 纳入 feeds 实际源码版本（git HEAD、submodule、*.index）与主树 HostBuild 包定义，
+        # 避免仅哈希 feeds.conf.default 导致上游宿主包更新后仍命中旧 hostpkg 并被 +6h 戳记跳过重编。
+        FEEDS_H=$(
+          {
+            md5sum /workdir/openwrt/feeds.conf.default
+            for d in /workdir/openwrt/feeds/*; do
+              [ -d "$d" ] || continue
+              name=$(basename "$d")
+              # 仅哈希独立 git 仓库（feeds/*.tmp、feeds/base 等非 git 目录若用
+              # rev-parse --is-inside-work-tree 会向上穿透到主仓库 HEAD，导致每次
+              # 改主仓库驱动/DTS 都让 hostpkg-v2 误失效）。
+              if [ -e "$d/.git" ]; then
+                printf 'git:%s:%s\n' "$name" "$(git -C "$d" rev-parse HEAD)"
+                git -C "$d" submodule status --recursive 2>/dev/null \
+                  | awk -v n="$name" '{gsub(/^[ +U-]/, "", $1); printf "sub:%s:%s:%s\n", n, $2, $1}'
+              fi
+            done
+            if ls /workdir/openwrt/feeds/*.index >/dev/null 2>&1; then
+              printf 'idx:%s\n' "$(LC_ALL=C sort /workdir/openwrt/feeds/*.index | md5sum | cut -d' ' -f1)"
+            fi
+            if [ -f /workdir/openwrt/include/host-build.mk ]; then
+              md5sum /workdir/openwrt/include/host-build.mk
+            fi
+            HOST_DIRS=$(grep -rlZ 'HostBuild' /workdir/openwrt/package 2>/dev/null \
+              | xargs -0r dirname | LC_ALL=C sort -u || true)
+            if [ -n "$HOST_DIRS" ]; then
+              while IFS= read -r dir; do
+                if [ -d "$dir" ]; then
+                  find "$dir" -type f ! -path '*/.*' -print0
+                fi
+              done <<< "$HOST_DIRS" | LC_ALL=C sort -z | xargs -0r md5sum
+            fi
+          } | LC_ALL=C sort | md5sum | cut -c1-16
+        )
+        echo "hash=$H" >> "$GITHUB_OUTPUT"
+        echo "feeds_hash=$FEEDS_H" >> "$GITHUB_OUTPUT"
+        echo "hostpkg_hash=${FEEDS_H}-${H}" >> "$GITHUB_OUTPUT"
+        echo "下载缓存 key: dl-$H"
+        echo "hostpkg 缓存 key: hostpkg-v2-${{ steps.tc.outputs.fingerprint }}-${FEEDS_H}-${H}"
+
+    - name: 恢复 hostpkg 宿主包缓存
+      id: hostpkg_cache
+      if: env.REUSE_TOOLCHAIN == 'true'
+      uses: actions/cache/restore@v5
+      with:
+        path: |
+          staging_dir/hostpkg
+          build_dir/hostpkg
+        key: hostpkg-v2-${{ steps.tc.outputs.fingerprint }}-${{ steps.dlkey.outputs.feeds_hash }}-${{ steps.dlkey.outputs.hash }}
+        # 兜底仅限同一 feeds_hash（同版本 feeds 跨机型/配置复用），
+        # 上游 feeds 或主树 HostBuild 包更新时强制失效重建，避免被 +6h 戳记跳过。
         restore-keys: |
-          toolchain-v2-${{ steps.tc.outputs.fingerprint }}
-          toolchain-${{ steps.tc.outputs.fingerprint }}
+          hostpkg-v2-${{ steps.tc.outputs.fingerprint }}-${{ steps.dlkey.outputs.feeds_hash }}-
+
+    - name: 恢复 ccache 缓存
+      id: ccache_restore
+      if: env.ENABLE_CCACHE == 'true'
+      uses: actions/cache/restore@v5
+      with:
+        path: .ccache
+        key: ccache-v1-${{ env.PROFILE }}-${{ github.run_id }}
+        restore-keys: |
+          ccache-v1-${{ env.PROFILE }}-
+          ccache-v1-
+
+    - name: 恢复 sccache 缓存
+      id: sccache_restore
+      if: env.ENABLE_CCACHE == 'true' && env.USE_RUST_PREBUILT == 'true'
+      uses: actions/cache/restore@v5
+      with:
+        path: .sccache
+        key: sccache-v1-${{ env.PROFILE }}-${{ github.run_id }}
+        restore-keys: |
+          sccache-v1-${{ env.PROFILE }}-
+          sccache-v1-
+
+    - name: 恢复下载目录缓存
+      id: dl_cache
+      uses: actions/cache/restore@v5
+      with:
+        # dl/ 里全是上游的源码 tar 包。命中时省下 make download 的 2~4 分钟
+        # （实测 2.1 / 4.3 分钟），网络差的时候更值。
+        #
+        # key 用「生效设置」的哈希：
+        #   · 上游 feeds 增删包（只影响注释行）不会让它变 → 命中率稳定
+        #   · 自己加减包 / 换目标 → key 变，重新下载并重建缓存
+        #   · 拆成 restore + save 两步，使 Save dl cache 在 Prune old Actions caches
+        #     之前完成，避免 Post 阶段写入新 dl 顶破 10 GB 配额挤掉 toolchain 缓存。
+        path: dl
+        key: dl-${{ steps.dlkey.outputs.hash }}
+        restore-keys: |
+          dl-
 
     - name: 修正缓存恢复出来的时间戳
       # 源码是本次刚 clone 的（mtime = 现在），而缓存里的戳记 mtime 是几天前。
@@ -728,14 +899,20 @@ jobs:
       #
       # 用 cache-matched-key 而不是 cache-hit：restore-keys 前缀命中时
       # cache-hit 是 'false'，但确实恢复了东西，也需要 touch。
-      if: env.REUSE_TOOLCHAIN == 'true' && steps.tc_cache.outputs.cache-matched-key != ''
+      if: env.REUSE_TOOLCHAIN == 'true' && (steps.tc_cache.outputs.cache-matched-key != '' || steps.hostpkg_cache.outputs.cache-matched-key != '')
       run: |
         cd /workdir/openwrt
-        DIRS="staging_dir/host build_dir/host"
-        for d in staging_dir/toolchain-* build_dir/toolchain-*; do [ -d "$d" ] && DIRS="$DIRS $d"; done
+        DIRS=""
+        if [ -n "${{ steps.tc_cache.outputs.cache-matched-key }}" ]; then
+          DIRS="$DIRS staging_dir/host build_dir/host"
+          for d in staging_dir/toolchain-* build_dir/toolchain-*; do [ -d "$d" ] && DIRS="$DIRS $d"; done
+        fi
+        if [ -n "${{ steps.hostpkg_cache.outputs.cache-matched-key }}" ]; then
+          for d in staging_dir/hostpkg build_dir/hostpkg; do [ -d "$d" ] && DIRS="$DIRS $d"; done
+        fi
 
         FUT=$(date -d 'now + 6 hours' '+%Y-%m-%d %H:%M:%S')
-        echo "戳记统一推到: ${FUT}"
+        echo "戳记统一推到: ${FUT} (DIRS=${DIRS})"
 
         echo "--- touch 前 ---"
         ls -ld --time-style=+%F_%T staging_dir/host/stamp/.tools_compile_* 2>/dev/null | head -3 || true
@@ -753,12 +930,10 @@ jobs:
 
         # staging_dir/.prepared 不在 DIRS 里（DIRS 只有 staging_dir/host/*），单独补。
         # 它正是 tools/Makefile 里 $(STAGING_DIR)/.prepared: $(TMP_DIR)/.build 的目标。
-        for f in staging_dir/.prepared staging_dir/host/.prepared; do
+        for f in staging_dir/.prepared staging_dir/host/.prepared staging_dir/hostpkg/.prepared; do
           if [ -e "$f" ]; then
             touch -h -d "$FUT" "$f"
             echo "✅ 已推到未来: $f"
-          else
-            echo "::warning::$f 不存在（tools 大概没编完过，tools 阶段会重跑）"
           fi
         done
 
@@ -767,11 +942,12 @@ jobs:
         ls -ld --time-style=+%F_%T staging_dir/.prepared 2>/dev/null || true
         echo "✅ tools 戳记: $(ls staging_dir/host/stamp/.tools_compile_* 2>/dev/null | wc -l) 个"
         echo "✅ host 编译戳记: $(find build_dir/host -name '.built' 2>/dev/null | wc -l) 个"
+        echo "✅ hostpkg 编译戳记: $(find build_dir/hostpkg -name '.built' 2>/dev/null | wc -l) 个"
         echo "✅ 工具链完成戳: $(ls staging_dir/toolchain-*/stamp/.gcc_final_installed 2>/dev/null | wc -l) 个"
 
-    - name: 工具链复用结果
+    - name: 工具链与缓存复用结果
       run: |
-        KEY="toolchain-v3-${{ steps.tc.outputs.fingerprint }}"
+        KEY="toolchain-v4-${{ steps.tc.outputs.fingerprint }}"
         MATCHED="${{ steps.tc_cache.outputs.cache-matched-key }}"
         HIT="${{ steps.tc_cache.outputs.cache-hit }}"
         TOOLS_STAMP=$(ls /workdir/openwrt/staging_dir/host/stamp/.tools_compile_* 2>/dev/null | wc -l)
@@ -781,13 +957,11 @@ jobs:
           STATE="不复用（手动关闭）"
         elif [ -z "$MATCHED" ]; then
           echo "::warning::工具链缓存未命中，本次会顺带把工具链一起编了（多花 20~40 分钟）"
-          echo "::notice::下次想省这段时间：先去跑 Toolchain Builder，它会单独把 $KEY 编好存起来"
-          STATE="未命中，本次随固件一起编译"
+          STATE="未命中，本次随固件一起编译并缓存"
         elif [ "$HIT" = "true" ]; then
           echo "::notice::工具链缓存精确命中（$KEY），tools 和工具链都跳过"
           STATE="精确命中，tools + 工具链均跳过"
         else
-          # restore-keys 兜底到旧版缓存：工具链在，但 tools 的 build_dir 可能缺
           echo "::notice::工具链缓存前缀命中（$MATCHED），非当前版本"
           STATE="前缀命中 \`$MATCHED\`"
         fi
@@ -802,60 +976,15 @@ jobs:
           || echo "::warning::没找到 .gcc_final_installed，工具链可能会重编"
 
         {
-          echo "### 工具链"
+          echo "### 编译缓存状态"
           echo ""
-          echo "- 指纹：\`${{ steps.tc.outputs.fingerprint }}\`"
-          echo "- 状态：$STATE"
-          echo "- tools 完成戳：${TOOLS_STAMP} 个"
+          echo "- 工具链指纹：\`${{ steps.tc.outputs.fingerprint }}\`"
+          echo "- 工具链 (\`$KEY\`)：$STATE（tools 完成戳 ${TOOLS_STAMP} 个）"
+          echo "- hostpkg 缓存：\`${{ steps.hostpkg_cache.outputs.cache-matched-key || '未命中' }}\`"
+          echo "- dl 缓存：\`${{ steps.dl_cache.outputs.cache-matched-key || '未命中' }}\`"
+          echo "- ccache 缓存：\`${{ steps.ccache_restore.outputs.cache-matched-key || '未命中' }}\`"
+          echo "- sccache 缓存：\`${{ steps.sccache_restore.outputs.cache-matched-key || '未命中' }}\`"
         } >> "$GITHUB_STEP_SUMMARY"
-
-    - name: 计算下载缓存 key
-      id: dlkey
-      run: |
-        # 不用 ${{ hashFiles('openwrt/.config') }}：源码在 /workdir，
-        # workspace 里只有一个符号链接，hashFiles 走软链不可靠，可能返回空串
-        # → key 退化成 "dl-"，所有配置共用一个缓存。
-        #
-        # ⚠ 也不能直接 md5sum 整个 .config。
-        #   make defconfig 会给 feeds 里每个包都写一行
-        #   「# CONFIG_PACKAGE_xxx is not set」，而 feeds 每天从上游拉新、包会增删，
-        #   这一行也跟着增删 → 哈希漂移 → key 每次构建都不一样。
-        #   实测 2026-11-11：同一份 configs/*.config、只改了 workflow，
-        #   包数 2084 → 2082，key 连续三次全变，dl 缓存命中率归零，
-        #   每次都白下 4~5 分钟，还把 10 GB 配额堆满。
-        #   只取「真正生效的设置」（非注释、非空行）即可：上游增删包不影响 key，
-        #   只有自己加减包或改目标平台时才换 key。
-        # ⚠ sort 必须锁 LC_ALL=C。
-        #   C 和 C.UTF-8 排出来一样（都是字节序），但 en_US.UTF-8 会按字典序
-        #   忽略 `"` `-` `_` 等符号，同一份 config 排出来顺序不同、md5 天差地别
-        #   （本地实测 bf68a0ad vs 48e35439）。runner 镜像哪天把默认 LANG 从
-        #   C.UTF-8 改成 en_US.UTF-8，所有分支的 key 会集体漂移一次、全量重下。
-        #   锁 C 不会改变现有效果（C.UTF-8 算出的值相同），只是把这一风险焊死。
-        H=$(LC_ALL=C grep -vE '^[[:space:]]*#|^[[:space:]]*$' /workdir/openwrt/.config \
-            | LC_ALL=C sort | md5sum | cut -c1-16)
-        echo "hash=$H" >> "$GITHUB_OUTPUT"
-        echo "下载缓存 key: dl-$H"
-
-    - name: 缓存下载目录
-      uses: actions/cache@v5
-      with:
-        # dl/ 里全是上游的源码 tar 包。命中时省下 make download 的 2~4 分钟
-        # （实测 2.1 / 4.3 分钟），网络差的时候更值。
-        #
-        # key 用「生效设置」的哈希：
-        #   · 上游 feeds 增删包（只影响注释行）不会让它变 → 命中率稳定
-        #   · 自己加减包 / 换目标 → key 变，重新下载并重建缓存
-        #   · 不会像「每次 run_id」那样把缓存堆爆（10 GB 限额）
-        # 用 actions/cache@v5（单步）而不是 restore/save 分离：
-        # miss 时它自己会在 job 结束时存，hit 时不动，不需要额外步骤。
-        path: dl
-        key: dl-${{ steps.dlkey.outputs.hash }}
-        # 换算法后旧 key（dl-<整个 .config 的 md5>）算出来对不上。
-        # 前缀 dl- 兜底能捞到同分支最近一条旧缓存：作用域只有「当前分支 + 默认分支」，
-        # 捞到的必然是同一套配置的 dl，最多差几个包，make download 会补齐。
-        # 所以换算法不用先删缓存：第一次命中旧 key，编完自动存成新 key。
-        restore-keys: |
-          dl-
 
     - name: Download package
       id: package
@@ -876,6 +1005,49 @@ jobs:
       id: compile
       run: |
         cd openwrt
+        if [ "${ENABLE_CCACHE}" = "true" ]; then
+          # rules.mk 默认 export CCACHE_NOCOMPRESS:=true，会导致 .ccache 膨胀至 2-3 GB；
+          # 改为压缩 + 按编译器内容哈希校验（避免 toolchain 缓存 touch mtime 导致全 miss）
+          sed -i '/CCACHE_NOCOMPRESS/d' rules.mk
+          mkdir -p /workdir/openwrt/.ccache /workdir/openwrt/.sccache
+          {
+            echo "max_size = 1.5G"
+            echo "compression = true"
+            echo "compression_level = 6"
+            echo "compiler_check = content"
+            echo "sloppiness = time_macros,file_macro,include_file_mtime,locale"
+          } > /workdir/openwrt/.ccache/ccache.conf
+          export CCACHE_DIR=/workdir/openwrt/.ccache
+          export CCACHE_COMPRESS=1
+          export CCACHE_COMPRESSLEVEL=6
+          export CCACHE_MAXSIZE=1.5G
+          export CCACHE_COMPILERCHECK=content
+          export CCACHE_SLOPPINESS="time_macros,file_macro,include_file_mtime,locale"
+          export SCCACHE_DIR=/workdir/openwrt/.sccache
+          export SCCACHE_CACHE_SIZE="500M"
+          (/workdir/openwrt/staging_dir/host/bin/ccache -z 2>/dev/null || ccache -z 2>/dev/null) || true
+          # 通过 EXIT trap 确保无论 make 成功或失败退出，都先打印统计并落盘停止 sccache daemon，
+          # 避免失败路径进入 Save sccache 时打包锁文件或不完整缓存（不覆盖 make 原始退出码）。
+          cleanup_caches() {
+            echo "=== ccache stats ==="
+            (/workdir/openwrt/staging_dir/host/bin/ccache -s 2>/dev/null || ccache -s 2>/dev/null) || true
+            if [ -x /workdir/openwrt/staging_dir/host/bin/sccache ]; then
+              echo "=== sccache stats ==="
+              SCCACHE_DIR=/workdir/openwrt/.sccache SCCACHE_SERVER_UDS=/workdir/openwrt/tmp/sccache.sock \
+                /workdir/openwrt/staging_dir/host/bin/sccache --show-stats 2>/dev/null || true
+              SCCACHE_DIR=/workdir/openwrt/.sccache SCCACHE_SERVER_UDS=/workdir/openwrt/tmp/sccache.sock \
+                /workdir/openwrt/staging_dir/host/bin/sccache --stop-server 2>/dev/null || true
+            fi
+          }
+          trap cleanup_caches EXIT
+        fi
+        # rtl9617c-pon-control 的 omci 子包使用带 musl target 的宿主 rustup cargo，
+        # 显式固定 RTL9617C_CARGO 避免与预编译 staging_dir/host/bin/cargo 冲突
+        if command -v cargo >/dev/null 2>&1; then
+          export RTL9617C_CARGO="$(command -v cargo)"
+          export RTL9617C_USE_HOST_RUST=0
+          echo "RTL9617C_CARGO=${RTL9617C_CARGO}"
+        fi
         echo "$(nproc) thread compile"
         make -j$(nproc) || make -j1 || make -j1 V=s
         echo "status=success" >> "$GITHUB_OUTPUT"
@@ -907,7 +1079,7 @@ jobs:
       #   而这里用的是 always()，于是会存出一个 key 为 `toolchain-` 的空缓存
       #   （实测 12880 字节、只有目录骨架），把分支的缓存命名空间污染掉。
       if: >-
-        always() && env.REUSE_TOOLCHAIN == 'true'
+        !cancelled() && env.REUSE_TOOLCHAIN == 'true'
         && steps.tc.outcome == 'success'
         && steps.tc.outputs.fingerprint != ''
         && steps.tc_cache.outputs.cache-hit != 'true'
@@ -919,11 +1091,59 @@ jobs:
           staging_dir/toolchain-*
           build_dir/toolchain-*
           build_dir/host
-        key: toolchain-v3-${{ steps.tc.outputs.fingerprint }}
+        key: toolchain-v4-${{ steps.tc.outputs.fingerprint }}
+
+    - name: Save hostpkg cache
+      if: >-
+        steps.compile.outputs.status == 'success'
+        && env.REUSE_TOOLCHAIN == 'true'
+        && steps.tc.outputs.fingerprint != ''
+        && steps.dlkey.outputs.feeds_hash != ''
+        && steps.dlkey.outputs.hash != ''
+        && steps.hostpkg_cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v5
+      with:
+        path: |
+          staging_dir/hostpkg
+          build_dir/hostpkg
+        key: hostpkg-v2-${{ steps.tc.outputs.fingerprint }}-${{ steps.dlkey.outputs.feeds_hash }}-${{ steps.dlkey.outputs.hash }}
+
+    - name: Save dl cache
+      if: >-
+        steps.compile.outputs.status == 'success'
+        && steps.dlkey.outputs.hash != ''
+        && steps.dl_cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v5
+      with:
+        path: dl
+        key: dl-${{ steps.dlkey.outputs.hash }}
+
+    - name: Save ccache
+      if: >-
+        !cancelled() && env.ENABLE_CCACHE == 'true'
+        && steps.tc.outcome == 'success'
+        && (steps.compile.outcome == 'success' || steps.compile.outcome == 'failure')
+      uses: actions/cache/save@v5
+      with:
+        path: .ccache
+        key: ccache-v1-${{ env.PROFILE }}-${{ github.run_id }}
+
+    - name: Save sccache
+      if: >-
+        !cancelled() && env.ENABLE_CCACHE == 'true'
+        && env.USE_RUST_PREBUILT == 'true'
+        && steps.tc.outcome == 'success'
+        && (steps.compile.outcome == 'success' || steps.compile.outcome == 'failure')
+      uses: actions/cache/save@v5
+      with:
+        path: .sccache
+        key: sccache-v1-${{ env.PROFILE }}-${{ github.run_id }}
 
     - name: Check space usage
       if: (!cancelled())
-      run: df -hT
+      run: |
+        df -hT
+        du -sh /workdir/openwrt/.ccache /workdir/openwrt/.sccache /workdir/openwrt/dl /workdir/openwrt/staging_dir/host /workdir/openwrt/staging_dir/hostpkg 2>/dev/null || true
 
     - name: Upload bin directory
       uses: actions/upload-artifact@main
@@ -1003,3 +1223,84 @@ jobs:
           echo "删除旧 release: $tag"
           gh release delete "$tag" --yes --cleanup-tag || echo "警告：$tag 删除失败，跳过"
         done < /tmp/old-tags.txt
+
+    - name: Prune old Actions caches
+      # 仅在编译成功（新缓存已保存完毕）后执行清理，避免失败/取消任务误删现有缓存
+      if: steps.compile.outputs.status == 'success'
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        CUR_TC_KEY: toolchain-v4-${{ steps.tc.outputs.fingerprint }}
+        CUR_HOSTPKG_KEY: hostpkg-v2-${{ steps.tc.outputs.fingerprint }}-${{ steps.dlkey.outputs.feeds_hash }}-${{ steps.dlkey.outputs.hash }}
+        CUR_DL_KEY: dl-${{ steps.dlkey.outputs.hash }}
+        CUR_CCACHE_KEY: ccache-v1-${{ env.PROFILE }}-${{ github.run_id }}
+        CUR_SCCACHE_KEY: sccache-v1-${{ env.PROFILE }}-${{ github.run_id }}
+      run: |
+        if ! gh api "repos/${{ github.repository }}/actions/caches?per_page=100" > /tmp/actions-caches.json; then
+          echo "警告：读取 Actions 缓存列表失败，跳过自动清理"
+          exit 0
+        fi
+        echo "当前 Actions 缓存列表："
+        jq -r '.actions_caches | sort_by(.last_accessed_at // .created_at) | reverse | .[] | "\(.id)\t\((.size_in_bytes/1048576)|floor)MB\t\(.last_accessed_at // .created_at)\t\(.key)"' /tmp/actions-caches.json || true
+
+        # 第 1 层：按前缀保留配额（按最近访问时间排序，不互删多机型/多配置缓存）
+        #   - 当前机型的滚动 run_id 缓存（ccache / sccache）：保留最新 1 条
+        #   - 共享 / 多配置缓存：toolchain-v4 留 2 条、hostpkg-v2 留 3 条、dl- 留 2 条
+        DELETED_IDS=""
+        prune_prefix() {
+          local prefix="$1"
+          local keep="$2"
+          jq -r --arg p "$prefix" --argjson k "$keep" \
+            '.actions_caches | map(select(.key | startswith($p))) | sort_by(.last_accessed_at // .created_at) | reverse | .[$k:] | .[].id' \
+            /tmp/actions-caches.json > /tmp/old-caches.txt || true
+          while IFS= read -r cid; do
+            if [ -z "$cid" ]; then
+              continue
+            fi
+            echo "按前缀配额清理旧缓存 id=${cid} (prefix=${prefix}, keep=${keep})"
+            if gh api -X DELETE "repos/${{ github.repository }}/actions/caches/${cid}"; then
+              DELETED_IDS="${DELETED_IDS} ${cid}"
+            else
+              echo "警告：删除缓存 id=${cid} 失败，跳过"
+            fi
+          done < /tmp/old-caches.txt
+        }
+
+        prune_prefix "ccache-v1-${PROFILE}-" 1
+        prune_prefix "sccache-v1-${PROFILE}-" 1
+        prune_prefix "toolchain-v4-" 2
+        prune_prefix "hostpkg-v2-" 3
+        prune_prefix "dl-" 2
+
+        # 第 2 层：总容量水位兜底（阈值 8 GiB，给下轮新缓存留足 ~2 GiB 缓冲，防触发 GitHub 10 GiB 驱逐误杀 toolchain-v4）
+        # 优先保护最新 1 条 toolchain-v4- 及本轮使用的缓存，对其余缓存按 last_accessed_at 从最旧起逐条淘汰。
+        LIMIT_BYTES=$((8 * 1024 * 1024 * 1024))
+        jq -r \
+          --arg del "$DELETED_IDS" \
+          --argjson limit "$LIMIT_BYTES" \
+          --arg k1 "$CUR_TC_KEY" --arg k2 "$CUR_HOSTPKG_KEY" --arg k3 "$CUR_DL_KEY" \
+          --arg k4 "$CUR_CCACHE_KEY" --arg k5 "$CUR_SCCACHE_KEY" '
+          ($del | split(" ") | map(select(length > 0) | tonumber)) as $deleted
+          | (.actions_caches | map(select(.id as $id | ($deleted | index($id)) == null))) as $rem
+          | ($rem | map(select(.key | startswith("toolchain-v4-"))) | sort_by(.last_accessed_at // .created_at) | reverse | (.[0] // {}).id) as $keep_tc_id
+          | ([$k1,$k2,$k3,$k4,$k5] | map(select(length > 0))) as $protected_keys
+          | ($rem | map(.size_in_bytes) | add // 0) as $total
+          | if $total <= $limit then empty else
+              ($rem
+                | map(select(.id != $keep_tc_id and (.key as $k | ($protected_keys | index($k)) == null)))
+                | sort_by(.last_accessed_at // .created_at)) as $cands
+              | reduce $cands[] as $c ({rem_bytes: $total, evict: []};
+                  if .rem_bytes > $limit then
+                    {rem_bytes: (.rem_bytes - $c.size_in_bytes), evict: (.evict + [$c])}
+                  else . end)
+              | .evict[]
+              | "\(.id)\t\((.size_in_bytes/1048576)|floor)MB\t\(.key)"
+            end
+        ' /tmp/actions-caches.json > /tmp/evict-caches.txt || true
+
+        while IFS=$'\t' read -r cid sz ckey; do
+          if [ -z "$cid" ]; then
+            continue
+          fi
+          echo "超 8 GiB 水位淘汰最久未用缓存 id=${cid} (${sz}) key=${ckey}"
+          gh api -X DELETE "repos/${{ github.repository }}/actions/caches/${cid}" || echo "警告：删除缓存 id=${cid} 失败，跳过"
+        done < /tmp/evict-caches.txt
