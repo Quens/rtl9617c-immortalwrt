@@ -14,10 +14,10 @@
 
 # ---------------------------------------------------------------
 # for-zhangbin 插件组合
-luci-app-frpc
-frpc
-luci-app-zerotier
-zerotier
+#luci-app-frpc
+#frpc
+#luci-app-zerotier
+#zerotier
 
 # 硬件转发 / 隧道 / BBR 基础链路
 kmod-nf-flow
